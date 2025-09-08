@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server"
-import { supabase, isSupabaseConfigured, fallbackAnalytics } from "@/lib/supabase"
+import { supabaseAdmin, isSupabaseConfigured, fallbackAnalytics } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured() && supabaseAdmin) {
       // Try to get real data from Supabase
       const [agentsResult, tasksResult] = await Promise.all([
-        supabase.from("agents").select("*"),
-        supabase.from("tasks").select("*"),
+        supabaseAdmin.from("agents").select("*"),
+        supabaseAdmin.from("tasks").select("*"),
       ])
 
       if (!agentsResult.error && !tasksResult.error) {
@@ -15,20 +15,26 @@ export async function GET() {
         const tasks = tasksResult.data || []
 
         const completedTasks = tasks.filter((task) => task.status === "completed")
-        const activeTasks = tasks.filter((task) => task.status !== "completed")
+        const pendingTasks = tasks.filter((task) => task.status === "pending")
+        const inProgressTasks = tasks.filter((task) => task.status === "in-progress")
+        const activeAgents = agents.filter((agent) => agent.active)
 
         return NextResponse.json({
           success: true,
           data: {
             totalAgents: agents.length,
-            activeTasks: activeTasks.length,
+            activeAgents: activeAgents.length,
+            totalTasks: tasks.length,
             completedTasks: completedTasks.length,
-            totalRevenue: 125000, // This would come from a revenue table
-            monthlyGrowth: 15.2,
-            taskCompletionRate: tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0,
-            averageResponseTime: 2.3,
-            clientSatisfaction: 94,
-            recentTasks: tasks.slice(0, 5),
+            pendingTasks: pendingTasks.length,
+            inProgressTasks: inProgressTasks.length,
+            successRate: tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0,
+            recentActivity: tasks.slice(0, 5).map((task) => ({
+              id: task.id,
+              action: `Task ${task.status}`,
+              details: { task: task.title },
+              timestamp: task.updated_at,
+            })),
             agentPerformance: agents.map((agent) => ({
               id: agent.id,
               name: agent.name,

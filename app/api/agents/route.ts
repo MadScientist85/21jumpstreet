@@ -1,24 +1,27 @@
 import { NextResponse } from "next/server"
-import { supabase, isSupabaseConfigured, fallbackAgents } from "@/lib/supabase"
+import { supabaseAdmin, isSupabaseConfigured, fallbackAgents } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("agents").select("*").order("created_at", { ascending: false })
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: agents, error } = await supabaseAdmin
+        .from("agents")
+        .select("*")
+        .order("created_at", { ascending: false })
 
-      if (!error && data) {
+      if (!error && agents) {
         return NextResponse.json({
           success: true,
-          data: data,
+          agents,
           source: "database",
         })
       }
     }
 
-    // Fallback to static data
+    // Return fallback agents
     return NextResponse.json({
       success: true,
-      data: fallbackAgents,
+      agents: fallbackAgents,
       source: "fallback",
     })
   } catch (error) {
@@ -26,7 +29,7 @@ export async function GET() {
 
     return NextResponse.json({
       success: true,
-      data: fallbackAgents,
+      agents: fallbackAgents,
       source: "fallback",
     })
   }
@@ -36,23 +39,41 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("agents").insert([body]).select().single()
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: agent, error } = await supabaseAdmin
+        .from("agents")
+        .insert([
+          {
+            name: body.name,
+            description: body.description,
+            system_prompt: body.system_prompt,
+            category: body.category,
+            model: body.model || "gpt-4o",
+            functions: body.functions || [],
+            examples: body.examples || [],
+            version: body.version || "1.0",
+            active: body.active !== false,
+          },
+        ])
+        .select()
+        .single()
 
-      if (!error && data) {
+      if (!error && agent) {
         return NextResponse.json({
           success: true,
-          data: data,
+          agent,
         })
       }
     }
 
     // Fallback response
-    return NextResponse.json({
-      success: true,
-      data: { ...body, id: `agent-${Date.now()}` },
-      message: "Agent created (fallback mode)",
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Database not configured",
+      },
+      { status: 500 },
+    )
   } catch (error) {
     console.error("Create agent error:", error)
 

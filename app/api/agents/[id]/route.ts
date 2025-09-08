@@ -1,28 +1,28 @@
 import { NextResponse } from "next/server"
-import { supabase, isSupabaseConfigured, fallbackAgents } from "@/lib/supabase"
+import { supabaseAdmin, isSupabaseConfigured, fallbackAgents } from "@/lib/supabase"
 
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("agents").select("*").eq("id", id).single()
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: agent, error } = await supabaseAdmin.from("agents").select("*").eq("id", id).single()
 
-      if (!error && data) {
+      if (!error && agent) {
         return NextResponse.json({
           success: true,
-          data: data,
+          agent,
         })
       }
     }
 
-    // Fallback to static data
-    const agent = fallbackAgents.find((a) => a.id === id)
+    // Fallback to static agent
+    const fallbackAgent = fallbackAgents.find((agent) => agent.id === id)
 
-    if (agent) {
+    if (fallbackAgent) {
       return NextResponse.json({
         success: true,
-        data: agent,
+        agent: fallbackAgent,
         source: "fallback",
       })
     }
@@ -52,23 +52,40 @@ export async function PUT(request: Request, { params }: { params: { id: string }
     const { id } = params
     const body = await request.json()
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("agents").update(body).eq("id", id).select().single()
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: agent, error } = await supabaseAdmin
+        .from("agents")
+        .update({
+          name: body.name,
+          description: body.description,
+          system_prompt: body.system_prompt,
+          category: body.category,
+          model: body.model,
+          functions: body.functions,
+          examples: body.examples,
+          version: body.version,
+          active: body.active,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", id)
+        .select()
+        .single()
 
-      if (!error && data) {
+      if (!error && agent) {
         return NextResponse.json({
           success: true,
-          data: data,
+          agent,
         })
       }
     }
 
-    // Fallback response
-    return NextResponse.json({
-      success: true,
-      data: { ...body, id },
-      message: "Agent updated (fallback mode)",
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Database not configured",
+      },
+      { status: 500 },
+    )
   } catch (error) {
     console.error("Update agent error:", error)
 
@@ -86,22 +103,23 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
   try {
     const { id } = params
 
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.from("agents").delete().eq("id", id)
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { error } = await supabaseAdmin.from("agents").delete().eq("id", id)
 
       if (!error) {
         return NextResponse.json({
           success: true,
-          message: "Agent deleted successfully",
         })
       }
     }
 
-    // Fallback response
-    return NextResponse.json({
-      success: true,
-      message: "Agent deleted (fallback mode)",
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Database not configured",
+      },
+      { status: 500 },
+    )
   } catch (error) {
     console.error("Delete agent error:", error)
 

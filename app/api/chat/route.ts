@@ -1,58 +1,74 @@
 import { NextResponse } from "next/server"
-import { generateTextWithFallback } from "@/lib/ai-router"
-import { supabase, isSupabaseConfigured, fallbackAgents } from "@/lib/supabase"
+import { aiRouter } from "@/lib/ai-router"
+import { fallbackAgents } from "@/lib/supabase"
 
 export async function POST(request: Request) {
   try {
-    const { message, agentId } = await request.json()
+    const body = await request.json()
+    const { message, agentId, conversationHistory = [] } = body
 
     if (!message) {
-      return NextResponse.json({ success: false, error: "Message is required" }, { status: 400 })
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Message is required",
+        },
+        { status: 400 },
+      )
     }
 
-    // Get agent configuration
-    let agent = null
+    // Find the agent
+    const agent = fallbackAgents.find((a) => a.id === agentId) || fallbackAgents[0]
 
-    if (isSupabaseConfigured && supabase && agentId) {
-      const { data } = await supabase.from("agents").select("*").eq("id", agentId).single()
+    // Prepare messages for AI
+    const messages = [
+      {
+        role: "system",
+        content: agent.system_prompt,
+      },
+      ...conversationHistory.map((msg: any) => ({
+        role: msg.role,
+        content: msg.content,
+      })),
+      {
+        role: "user",
+        content: message,
+      },
+    ]
 
-      agent = data
-    }
-
-    // Fallback to static agent data
-    if (!agent && agentId) {
-      agent = fallbackAgents.find((a) => a.id === agentId)
-    }
-
-    // Use default agent if none specified
-    if (!agent) {
-      agent = fallbackAgents[0]
-    }
-
-    // Generate AI response
-    const response = await generateTextWithFallback(message, agent.system_prompt, agent.category)
+    // Generate response using AI router
+    const response = await aiRouter.generateResponse(messages, {
+      category: agent.category,
+      maxTokens: 1000,
+      temperature: 0.7,
+    })
 
     return NextResponse.json({
       success: true,
-      data: {
-        message: response.text,
-        agent: {
-          id: agent.id,
-          name: agent.name,
-        },
-        provider: response.provider,
-        model: response.model,
+      response: response.content,
+      agent: {
+        id: agent.id,
+        name: agent.name,
+        category: agent.category,
       },
+      provider: response.provider,
+      model: response.model,
     })
-  } catch (error: any) {
+  } catch (error) {
     console.error("Chat API error:", error)
 
-    return NextResponse.json(
-      {
-        success: false,
-        error: error.message || "Failed to generate response",
+    // Fallback response
+    return NextResponse.json({
+      success: true,
+      response:
+        "I apologize, but I'm currently experiencing technical difficulties. Please try again in a moment. In the meantime, I'm here to help with any questions about legal services, financial planning, or business operations.",
+      agent: {
+        id: "fallback",
+        name: "LEGACORE Assistant",
+        category: "general",
       },
-      { status: 500 },
-    )
+      provider: "fallback",
+      model: "fallback",
+    })
   }
 }

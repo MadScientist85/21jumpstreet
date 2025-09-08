@@ -14,35 +14,38 @@ interface DashboardData {
   totalTasks: number
   completedTasks: number
   pendingTasks: number
+  inProgressTasks: number
   successRate: number
   recentActivity: Array<{
     id: string
     action: string
-    agent_name?: string
+    details: any
     timestamp: string
   }>
-  usage: {
-    daily: Array<{
-      date: string
-      requests: number
-    }>
-  }
 }
 
 export function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
         const response = await fetch("/api/analytics")
         if (response.ok) {
-          const dashboardData = await response.json()
-          setData(dashboardData)
+          const result = await response.json()
+          if (result.success && result.data) {
+            setData(result.data)
+          } else {
+            setError("Failed to load dashboard data")
+          }
+        } else {
+          setError("Failed to fetch dashboard data")
         }
-      } catch (error) {
-        console.error("Error fetching dashboard data:", error)
+      } catch (err) {
+        console.error("Error fetching dashboard data:", err)
+        setError("Network error occurred")
       } finally {
         setLoading(false)
       }
@@ -72,12 +75,17 @@ export function Dashboard() {
     )
   }
 
-  if (!data) {
+  if (error || !data) {
     return (
       <div className="space-y-6">
         <Card>
           <CardContent className="flex items-center justify-center h-32">
-            <p className="text-muted-foreground">Unable to load dashboard data</p>
+            <div className="text-center">
+              <p className="text-muted-foreground mb-2">{error || "Unable to load dashboard data"}</p>
+              <Button onClick={() => window.location.reload()} variant="outline">
+                Retry
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -92,12 +100,20 @@ export function Dashboard() {
           <h2 className="text-3xl font-bold tracking-tight">Welcome to LEGACORE™</h2>
           <p className="text-muted-foreground">Your AI-powered business automation platform</p>
         </div>
-        <Button asChild>
-          <a href="/agents">
-            <Bot className="w-4 h-4 mr-2" />
-            Explore Agents
-          </a>
-        </Button>
+        <div className="flex gap-2">
+          <Button asChild>
+            <a href="/chat">
+              <MessageSquare className="w-4 h-4 mr-2" />
+              Start Chat
+            </a>
+          </Button>
+          <Button variant="outline" asChild>
+            <a href="/agents">
+              <Bot className="w-4 h-4 mr-2" />
+              View Agents
+            </a>
+          </Button>
+        </div>
       </div>
 
       {/* Stats Cards */}
@@ -108,8 +124,8 @@ export function Dashboard() {
             <Bot className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{data.totalAgents}</div>
-            <p className="text-xs text-muted-foreground">{data.activeAgents} active agents</p>
+            <div className="text-2xl font-bold">{data.totalAgents || 0}</div>
+            <p className="text-xs text-muted-foreground">{data.activeAgents || 0} active agents</p>
           </CardContent>
         </Card>
 
@@ -119,8 +135,8 @@ export function Dashboard() {
             <BarChart3 className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{data.totalTasks}</div>
-            <p className="text-xs text-muted-foreground">{data.completedTasks} completed</p>
+            <div className="text-2xl font-bold">{data.totalTasks || 0}</div>
+            <p className="text-xs text-muted-foreground">{data.completedTasks || 0} completed</p>
           </CardContent>
         </Card>
 
@@ -130,8 +146,8 @@ export function Dashboard() {
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{data.successRate}%</div>
-            <Progress value={data.successRate} className="mt-2" />
+            <div className="text-2xl font-bold">{data.successRate || 0}%</div>
+            <Progress value={data.successRate || 0} className="mt-2" />
           </CardContent>
         </Card>
 
@@ -141,7 +157,7 @@ export function Dashboard() {
             <Clock className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{data.pendingTasks}</div>
+            <div className="text-2xl font-bold">{data.pendingTasks || 0}</div>
             <p className="text-xs text-muted-foreground">Awaiting processing</p>
           </CardContent>
         </Card>
@@ -188,13 +204,17 @@ export function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              {data.recentActivity.length > 0 ? (
+              {data.recentActivity && data.recentActivity.length > 0 ? (
                 data.recentActivity.slice(0, 5).map((activity) => (
                   <div key={activity.id} className="flex items-center gap-3">
                     <div className="w-2 h-2 bg-primary rounded-full" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{activity.action}</p>
-                      {activity.agent_name && <p className="text-xs text-muted-foreground">{activity.agent_name}</p>}
+                      {activity.details && (
+                        <p className="text-xs text-muted-foreground">
+                          {typeof activity.details === "object" ? JSON.stringify(activity.details) : activity.details}
+                        </p>
+                      )}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {new Date(activity.timestamp).toLocaleTimeString([], {
@@ -214,17 +234,20 @@ export function Dashboard() {
         </Card>
       </div>
 
-      {/* Quick Chat Demo */}
+      {/* System Status */}
       <div className="grid gap-6 md:grid-cols-2">
         <div>
-          <h3 className="text-lg font-semibold mb-4">Quick Chat Demo</h3>
-          <QuickChat agentId="agent-1" agentName="Surplus Funds Specialist" agentCategory="surplus-funds" />
+          <h3 className="text-lg font-semibold mb-4">System Status</h3>
+          <AIStatusMonitor />
         </div>
 
-        {/* AI Status Monitor */}
         <div>
-          <h3 className="text-lg font-semibold mb-4">AI System Status</h3>
-          <AIStatusMonitor />
+          <h3 className="text-lg font-semibold mb-4">Quick Chat Demo</h3>
+          <QuickChat
+            agentId="surplus-funds-specialist"
+            agentName="Surplus Funds Specialist"
+            agentCategory="surplus-funds"
+          />
         </div>
       </div>
     </div>

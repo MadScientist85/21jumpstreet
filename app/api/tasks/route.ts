@@ -1,24 +1,27 @@
 import { NextResponse } from "next/server"
-import { supabase, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
+import { supabaseAdmin, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("tasks").select("*").order("created_at", { ascending: false })
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: tasks, error } = await supabaseAdmin
+        .from("tasks")
+        .select("*")
+        .order("created_at", { ascending: false })
 
-      if (!error && data) {
+      if (!error && tasks) {
         return NextResponse.json({
           success: true,
-          data: data,
+          tasks,
           source: "database",
         })
       }
     }
 
-    // Fallback to static data
+    // Return fallback tasks
     return NextResponse.json({
       success: true,
-      data: fallbackTasks,
+      tasks: fallbackTasks,
       source: "fallback",
     })
   } catch (error) {
@@ -26,7 +29,7 @@ export async function GET() {
 
     return NextResponse.json({
       success: true,
-      data: fallbackTasks,
+      tasks: fallbackTasks,
       source: "fallback",
     })
   }
@@ -36,23 +39,37 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("tasks").insert([body]).select().single()
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: task, error } = await supabaseAdmin
+        .from("tasks")
+        .insert([
+          {
+            title: body.title,
+            description: body.description,
+            status: body.status || "pending",
+            priority: body.priority || "medium",
+            agent_id: body.agent_id,
+          },
+        ])
+        .select()
+        .single()
 
-      if (!error && data) {
+      if (!error && task) {
         return NextResponse.json({
           success: true,
-          data: data,
+          task,
         })
       }
     }
 
     // Fallback response
-    return NextResponse.json({
-      success: true,
-      data: { ...body, id: `task-${Date.now()}` },
-      message: "Task created (fallback mode)",
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Database not configured",
+      },
+      { status: 500 },
+    )
   } catch (error) {
     console.error("Create task error:", error)
 

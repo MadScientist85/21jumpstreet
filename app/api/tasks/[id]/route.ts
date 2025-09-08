@@ -1,28 +1,28 @@
 import { NextResponse } from "next/server"
-import { supabase, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
+import { supabaseAdmin, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
 
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("tasks").select("*").eq("id", id).single()
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: task, error } = await supabaseAdmin.from("tasks").select("*").eq("id", id).single()
 
-      if (!error && data) {
+      if (!error && task) {
         return NextResponse.json({
           success: true,
-          data: data,
+          task,
         })
       }
     }
 
-    // Fallback to static data
-    const task = fallbackTasks.find((t) => t.id === id)
+    // Fallback to static task
+    const fallbackTask = fallbackTasks.find((task) => task.id === id)
 
-    if (task) {
+    if (fallbackTask) {
       return NextResponse.json({
         success: true,
-        data: task,
+        task: fallbackTask,
         source: "fallback",
       })
     }
@@ -52,23 +52,37 @@ export async function PUT(request: Request, { params }: { params: { id: string }
     const { id } = params
     const body = await request.json()
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("tasks").update(body).eq("id", id).select().single()
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data: task, error } = await supabaseAdmin
+        .from("tasks")
+        .update({
+          title: body.title,
+          description: body.description,
+          status: body.status,
+          priority: body.priority,
+          agent_id: body.agent_id,
+          updated_at: new Date().toISOString(),
+          completed_at: body.status === "completed" ? new Date().toISOString() : null,
+        })
+        .eq("id", id)
+        .select()
+        .single()
 
-      if (!error && data) {
+      if (!error && task) {
         return NextResponse.json({
           success: true,
-          data: data,
+          task,
         })
       }
     }
 
-    // Fallback response
-    return NextResponse.json({
-      success: true,
-      data: { ...body, id },
-      message: "Task updated (fallback mode)",
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Database not configured",
+      },
+      { status: 500 },
+    )
   } catch (error) {
     console.error("Update task error:", error)
 
@@ -86,22 +100,23 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
   try {
     const { id } = params
 
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.from("tasks").delete().eq("id", id)
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { error } = await supabaseAdmin.from("tasks").delete().eq("id", id)
 
       if (!error) {
         return NextResponse.json({
           success: true,
-          message: "Task deleted successfully",
         })
       }
     }
 
-    // Fallback response
-    return NextResponse.json({
-      success: true,
-      message: "Task deleted (fallback mode)",
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Database not configured",
+      },
+      { status: 500 },
+    )
   } catch (error) {
     console.error("Delete task error:", error)
 

@@ -3,11 +3,11 @@
 import type React from "react"
 
 import { useState } from "react"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { MessageSquare, Send, Bot } from "lucide-react"
+import { MessageSquare, Send, Bot, User } from "lucide-react"
 
 interface QuickChatProps {
   agentId: string
@@ -15,36 +15,73 @@ interface QuickChatProps {
   agentCategory: string
 }
 
+interface Message {
+  id: string
+  role: "user" | "assistant"
+  content: string
+  timestamp: Date
+}
+
 export function QuickChat({ agentId, agentName, agentCategory }: QuickChatProps) {
-  const [message, setMessage] = useState("")
-  const [response, setResponse] = useState("")
+  const [messages, setMessages] = useState<Message[]>([])
+  const [input, setInput] = useState("")
   const [loading, setLoading] = useState(false)
 
-  const sendQuickMessage = async () => {
-    if (!message.trim() || loading) return
+  const sendMessage = async () => {
+    if (!input.trim() || loading) return
 
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: "user",
+      content: input.trim(),
+      timestamp: new Date(),
+    }
+
+    setMessages((prev) => [...prev, userMessage])
+    setInput("")
     setLoading(true)
+
     try {
-      const res = await fetch("/api/chat", {
+      const response = await fetch("/api/chat", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          message,
+          message: userMessage.content,
           agentId,
+          conversationHistory: messages.map((msg) => ({
+            role: msg.role,
+            content: msg.content,
+          })),
         }),
       })
 
-      if (res.ok) {
-        const data = await res.json()
-        setResponse(data.response)
+      const data = await response.json()
+
+      if (data.success) {
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: data.response,
+          timestamp: new Date(),
+        }
+
+        setMessages((prev) => [...prev, assistantMessage])
       } else {
-        setResponse("Sorry, I encountered an error. Please try again.")
+        throw new Error(data.error || "Failed to get response")
       }
     } catch (error) {
-      console.error("Error:", error)
-      setResponse("Sorry, I encountered an error. Please try again.")
+      console.error("Chat error:", error)
+
+      const errorMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: "I apologize, but I'm experiencing technical difficulties. Please try again in a moment.",
+        timestamp: new Date(),
+      }
+
+      setMessages((prev) => [...prev, errorMessage])
     } finally {
       setLoading(false)
     }
@@ -53,66 +90,112 @@ export function QuickChat({ agentId, agentName, agentCategory }: QuickChatProps)
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
-      sendQuickMessage()
+      sendMessage()
     }
   }
 
   return (
     <Card className="w-full max-w-2xl">
-      <CardHeader className="pb-3">
+      <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
-            <Bot className="h-5 w-5" />
-            Quick Chat: {agentName}
-          </CardTitle>
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Bot className="w-5 h-5" />
+              {agentName}
+            </CardTitle>
+            <CardDescription>Quick chat demo</CardDescription>
+          </div>
           <Badge variant="outline">{agentCategory}</Badge>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Messages */}
+        <div className="space-y-3 max-h-64 overflow-y-auto">
+          {messages.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-50" />
+              <p>Start a conversation with {agentName}</p>
+            </div>
+          ) : (
+            messages.map((message) => (
+              <div
+                key={message.id}
+                className={`flex gap-3 ${message.role === "user" ? "justify-end" : "justify-start"}`}
+              >
+                <div className={`flex gap-2 max-w-[80%] ${message.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
+                  <div className="flex-shrink-0">
+                    {message.role === "user" ? (
+                      <div className="w-6 h-6 bg-primary rounded-full flex items-center justify-center">
+                        <User className="w-3 h-3 text-primary-foreground" />
+                      </div>
+                    ) : (
+                      <div className="w-6 h-6 bg-muted rounded-full flex items-center justify-center">
+                        <Bot className="w-3 h-3" />
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    className={`rounded-lg px-3 py-2 text-sm ${
+                      message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted"
+                    }`}
+                  >
+                    {message.content}
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+          {loading && (
+            <div className="flex gap-3 justify-start">
+              <div className="flex gap-2">
+                <div className="w-6 h-6 bg-muted rounded-full flex items-center justify-center">
+                  <Bot className="w-3 h-3" />
+                </div>
+                <div className="bg-muted rounded-lg px-3 py-2 text-sm">
+                  <div className="flex gap-1">
+                    <div className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce" />
+                    <div
+                      className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce"
+                      style={{ animationDelay: "0.1s" }}
+                    />
+                    <div
+                      className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce"
+                      style={{ animationDelay: "0.2s" }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Input */}
         <div className="flex gap-2">
           <Input
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
             onKeyPress={handleKeyPress}
-            placeholder="Ask me anything..."
+            placeholder={`Ask ${agentName} anything...`}
             disabled={loading}
             className="flex-1"
           />
-          <Button onClick={sendQuickMessage} disabled={loading || !message.trim()} size="icon">
-            <Send className="h-4 w-4" />
+          <Button onClick={sendMessage} disabled={!input.trim() || loading} size="icon">
+            <Send className="w-4 h-4" />
           </Button>
         </div>
 
-        {response && (
-          <div className="bg-muted rounded-lg p-4">
-            <div className="flex items-start gap-2">
-              <Bot className="h-4 w-4 mt-1 text-primary" />
-              <div className="flex-1">
-                <p className="text-sm whitespace-pre-wrap">{response}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {loading && (
-          <div className="bg-muted rounded-lg p-4">
-            <div className="flex items-center gap-2">
-              <Bot className="h-4 w-4 text-primary" />
-              <div className="flex space-x-1">
-                <div className="w-2 h-2 bg-current rounded-full animate-bounce" />
-                <div className="w-2 h-2 bg-current rounded-full animate-bounce" style={{ animationDelay: "0.1s" }} />
-                <div className="w-2 h-2 bg-current rounded-full animate-bounce" style={{ animationDelay: "0.2s" }} />
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="flex justify-center">
-          <Button variant="outline" asChild>
-            <a href="/chat">
-              <MessageSquare className="w-4 h-4 mr-2" />
-              Open Full Chat Interface
-            </a>
+        {/* Quick Actions */}
+        <div className="flex gap-2 flex-wrap">
+          <Button variant="outline" size="sm" onClick={() => setInput("How can you help me?")} disabled={loading}>
+            How can you help?
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setInput("What services do you provide?")}
+            disabled={loading}
+          >
+            Your services
           </Button>
         </div>
       </CardContent>

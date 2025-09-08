@@ -1,26 +1,27 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
-import { RefreshCw, CheckCircle, XCircle, AlertCircle } from "lucide-react"
+import { RefreshCw, Zap, AlertCircle, CheckCircle } from "lucide-react"
 
-interface ProviderStatus {
+interface AIProvider {
+  id: string
   name: string
   available: boolean
   requestCount: number
   maxRequests: number
-  utilizationRate: number
-  lastError?: string
-  models: string[]
+  lastUsed: number
+  utilization: number
 }
 
 interface AIStatus {
-  providers: Record<string, ProviderStatus>
-  timestamp: string
-  healthy: boolean
+  providers: AIProvider[]
+  totalProviders: number
+  availableProviders: number
+  systemStatus: string
 }
 
 export function AIStatusMonitor() {
@@ -33,29 +34,34 @@ export function AIStatusMonitor() {
       const response = await fetch("/api/ai-status")
       if (response.ok) {
         const data = await response.json()
-        setStatus(data)
+        if (data.success) {
+          setStatus(data)
+        }
       }
     } catch (error) {
-      console.error("Error fetching AI status:", error)
+      console.error("Failed to fetch AI status:", error)
     } finally {
       setLoading(false)
       setRefreshing(false)
     }
   }
 
-  const resetProviders = async () => {
+  const resetLimits = async () => {
+    setRefreshing(true)
     try {
-      setRefreshing(true)
       const response = await fetch("/api/ai-status", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ action: "reset" }),
       })
+
       if (response.ok) {
         await fetchStatus()
       }
     } catch (error) {
-      console.error("Error resetting providers:", error)
+      console.error("Failed to reset limits:", error)
     } finally {
       setRefreshing(false)
     }
@@ -71,12 +77,16 @@ export function AIStatusMonitor() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>AI Provider Status</CardTitle>
+          <CardTitle>AI System Status</CardTitle>
+          <CardDescription>Loading provider information...</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4">
+          <div className="space-y-3">
             {[...Array(3)].map((_, i) => (
-              <div key={i} className="h-20 bg-muted animate-pulse rounded" />
+              <div key={i} className="flex items-center justify-between">
+                <div className="h-4 w-24 bg-muted animate-pulse rounded" />
+                <div className="h-4 w-16 bg-muted animate-pulse rounded" />
+              </div>
             ))}
           </div>
         </CardContent>
@@ -88,87 +98,88 @@ export function AIStatusMonitor() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>AI Provider Status</CardTitle>
+          <CardTitle>AI System Status</CardTitle>
+          <CardDescription>Unable to load status information</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="text-center py-8">
-            <AlertCircle className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-            <p className="text-muted-foreground">Unable to load AI provider status</p>
-            <Button onClick={fetchStatus} className="mt-4">
-              <RefreshCw className="w-4 h-4 mr-2" />
-              Retry
-            </Button>
-          </div>
+          <Button onClick={fetchStatus} variant="outline">
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Retry
+          </Button>
         </CardContent>
       </Card>
     )
   }
 
-  const providers = Object.entries(status.providers)
+  const getStatusIcon = (systemStatus: string) => {
+    switch (systemStatus) {
+      case "operational":
+        return <CheckCircle className="w-4 h-4 text-green-500" />
+      case "degraded":
+        return <AlertCircle className="w-4 h-4 text-yellow-500" />
+      default:
+        return <AlertCircle className="w-4 h-4 text-red-500" />
+    }
+  }
+
+  const getStatusColor = (available: boolean) => {
+    return available ? "default" : "destructive"
+  }
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle>AI Provider Status</CardTitle>
-        <div className="flex items-center gap-2">
-          <Badge variant={status.healthy ? "default" : "destructive"}>{status.healthy ? "Healthy" : "Degraded"}</Badge>
-          <Button variant="outline" size="sm" onClick={fetchStatus} disabled={refreshing}>
-            <RefreshCw className={`w-4 h-4 mr-2 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-          <Button variant="outline" size="sm" onClick={resetProviders} disabled={refreshing}>
-            Reset Limits
-          </Button>
+      <CardHeader>
+        <div className="flex items-center justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              {getStatusIcon(status.systemStatus)}
+              AI System Status
+            </CardTitle>
+            <CardDescription>
+              {status.availableProviders} of {status.totalProviders} providers available
+            </CardDescription>
+          </div>
+          <div className="flex gap-2">
+            <Button onClick={fetchStatus} variant="outline" size="sm" disabled={refreshing}>
+              <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+            </Button>
+            <Button onClick={resetLimits} variant="outline" size="sm" disabled={refreshing}>
+              <Zap className="w-4 h-4" />
+            </Button>
+          </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {providers.length === 0 ? (
-          <div className="text-center py-8">
-            <AlertCircle className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-            <p className="text-sm text-muted-foreground">No AI providers configured</p>
-          </div>
-        ) : (
-          providers.map(([key, provider]) => (
-            <div key={key} className="border rounded-lg p-4">
-              <div className="flex items-center justify-between mb-2">
+        {status.providers.length > 0 ? (
+          status.providers.map((provider) => (
+            <div key={provider.id} className="space-y-2">
+              <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <h3 className="font-semibold">{provider.name}</h3>
-                  {provider.available ? (
-                    <CheckCircle className="h-4 w-4 text-green-500" />
-                  ) : (
-                    <XCircle className="h-4 w-4 text-red-500" />
-                  )}
+                  <span className="font-medium">{provider.name}</span>
+                  <Badge variant={getStatusColor(provider.available)}>
+                    {provider.available ? "Available" : "Unavailable"}
+                  </Badge>
                 </div>
-                <Badge variant={provider.available ? "default" : "secondary"}>
-                  {provider.available ? "Available" : "Unavailable"}
-                </Badge>
+                <span className="text-sm text-muted-foreground">
+                  {provider.requestCount}/{provider.maxRequests}
+                </span>
               </div>
-
-              <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span>Usage</span>
-                  <span>
-                    {provider.requestCount} / {provider.maxRequests} ({provider.utilizationRate}%)
-                  </span>
-                </div>
-                <Progress value={provider.utilizationRate} className="h-2" />
-
-                <div className="flex justify-between text-sm text-muted-foreground">
-                  <span>Models</span>
-                  <span>{provider.models.length} available</span>
-                </div>
-
-                {provider.lastError && (
-                  <div className="text-xs text-red-500 bg-red-50 p-2 rounded">Last Error: {provider.lastError}</div>
+              <Progress value={provider.utilization} className="h-2" />
+              <div className="text-xs text-muted-foreground">
+                Utilization: {provider.utilization}%
+                {provider.lastUsed > 0 && (
+                  <span className="ml-2">Last used: {new Date(provider.lastUsed).toLocaleTimeString()}</span>
                 )}
               </div>
             </div>
           ))
+        ) : (
+          <div className="text-center py-4">
+            <AlertCircle className="w-8 h-8 mx-auto mb-2 text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">No AI providers configured</p>
+            <p className="text-xs text-muted-foreground mt-1">Add API keys to enable AI functionality</p>
+          </div>
         )}
-
-        <div className="text-xs text-muted-foreground text-center">
-          Last updated: {new Date(status.timestamp).toLocaleTimeString()}
-        </div>
       </CardContent>
     </Card>
   )
