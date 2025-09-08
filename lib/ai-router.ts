@@ -1,263 +1,273 @@
-import { generateText, streamText } from "ai"
-import { openai } from "@ai-sdk/openai"
-import { groq } from "@ai-sdk/groq"
-import { xai } from "@ai-sdk/xai"
+import OpenAI from "openai"
 
-// Provider configuration
+// Simple AI router without external AI SDK dependencies
 interface AIProvider {
   name: string
+  client: OpenAI
   models: string[]
   requestCount: number
-  lastUsed: Date
-  isAvailable: boolean
   maxRequests: number
-  cooldownUntil?: Date
+  available: boolean
+  lastError?: string
 }
 
-// Global provider state
-const providers: Record<string, AIProvider> = {
-  openai: {
-    name: "OpenAI",
-    models: ["gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo"],
-    requestCount: 0,
-    lastUsed: new Date(),
-    isAvailable: true,
-    maxRequests: 1000,
-  },
-  groq: {
-    name: "Groq",
-    models: ["llama-3.1-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
-    requestCount: 0,
-    lastUsed: new Date(),
-    isAvailable: true,
-    maxRequests: 500,
-  },
-  xai: {
-    name: "xAI",
-    models: ["grok-beta", "grok-vision-beta"],
-    requestCount: 0,
-    lastUsed: new Date(),
-    isAvailable: true,
-    maxRequests: 200,
-  },
-}
+class AIRouter {
+  private providers: Map<string, AIProvider> = new Map()
 
-// Check which providers are configured
-function getAvailableProviders(): string[] {
-  const available: string[] = []
+  constructor() {
+    this.initializeProviders()
+  }
 
-  if (process.env.OPENAI_API_KEY) available.push("openai")
-  if (process.env.GROQ_API_KEY) available.push("groq")
-  if (process.env.XAI_API_KEY) available.push("xai")
+  private initializeProviders() {
+    // OpenAI Provider
+    if (process.env.OPENAI_API_KEY) {
+      this.providers.set("openai", {
+        name: "OpenAI",
+        client: new OpenAI({
+          apiKey: process.env.OPENAI_API_KEY,
+        }),
+        models: ["gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo"],
+        requestCount: 0,
+        maxRequests: 1000,
+        available: true,
+      })
+    }
 
-  return available
-}
+    // Groq Provider (using OpenAI-compatible API)
+    if (process.env.GROQ_API_KEY) {
+      this.providers.set("groq", {
+        name: "Groq",
+        client: new OpenAI({
+          apiKey: process.env.GROQ_API_KEY,
+          baseURL: "https://api.groq.com/openai/v1",
+        }),
+        models: ["llama-3.1-70b-versatile", "llama-3.1-8b-instant"],
+        requestCount: 0,
+        maxRequests: 500,
+        available: true,
+      })
+    }
 
-// Get the best provider for a request
-function selectProvider(category?: string): string | null {
-  const available = getAvailableProviders()
+    // xAI Provider (using OpenAI-compatible API)
+    if (process.env.XAI_API_KEY) {
+      this.providers.set("xai", {
+        name: "xAI",
+        client: new OpenAI({
+          apiKey: process.env.XAI_API_KEY,
+          baseURL: "https://api.x.ai/v1",
+        }),
+        models: ["grok-beta"],
+        requestCount: 0,
+        maxRequests: 200,
+        available: true,
+      })
+    }
 
-  if (available.length === 0) {
-    console.error("No AI providers configured")
+    console.log(`🤖 AI Router initialized with ${this.providers.size} providers`)
+  }
+
+  private selectProvider(category?: string): AIProvider | null {
+    // Category-based routing
+    const preferences: Record<string, string[]> = {
+      "surplus-funds": ["xai", "openai", "groq"],
+      "credit-repair": ["openai", "groq", "xai"],
+      "debt-collection": ["groq", "openai", "xai"],
+      "government-contracts": ["xai", "openai", "groq"],
+      "trust-management": ["openai", "xai", "groq"],
+    }
+
+    const providerOrder = preferences[category || "default"] || ["openai", "groq", "xai"]
+
+    // Find first available provider
+    for (const providerId of providerOrder) {
+      const provider = this.providers.get(providerId)
+      if (provider && provider.available && provider.requestCount < provider.maxRequests) {
+        return provider
+      }
+    }
+
+    // Fallback to any available provider
+    for (const provider of this.providers.values()) {
+      if (provider.available && provider.requestCount < provider.maxRequests) {
+        return provider
+      }
+    }
+
     return null
   }
 
-  // Category-based routing
-  if (category) {
-    switch (category) {
-      case "legal":
-      case "surplus-funds":
-      case "debt-collection":
-        if (available.includes("xai")) return "xai"
-        break
-      case "financial":
-      case "credit-repair":
-        if (available.includes("openai")) return "openai"
-        break
-      case "government-contracts":
-      case "trust-management":
-        if (available.includes("groq")) return "groq"
-        break
+  private selectModel(provider: AIProvider, category?: string): string {
+    // Smart model selection based on category
+    if (provider.name === "OpenAI") {
+      return category === "trust-management" || category === "government-contracts" ? "gpt-4o" : "gpt-4o-mini"
     }
+
+    return provider.models[0]
   }
 
-  // Find provider with lowest usage
-  let bestProvider = available[0]
-  let lowestUsage = providers[bestProvider]?.requestCount || 0
+  async generateResponse(prompt: string, systemPrompt?: string, category?: string) {
+    const provider = this.selectProvider(category)
 
-  for (const providerName of available) {
-    const provider = providers[providerName]
-    if (!provider) continue
-
-    // Skip if in cooldown
-    if (provider.cooldownUntil && provider.cooldownUntil > new Date()) {
-      continue
-    }
-
-    // Skip if over rate limit
-    if (provider.requestCount >= provider.maxRequests) {
-      continue
-    }
-
-    if (provider.requestCount < lowestUsage) {
-      bestProvider = providerName
-      lowestUsage = provider.requestCount
-    }
-  }
-
-  return bestProvider
-}
-
-// Get model instance for provider
-function getModelInstance(providerName: string, modelName?: string) {
-  switch (providerName) {
-    case "openai":
-      return openai(modelName || "gpt-4o")
-    case "groq":
-      return groq(modelName || "llama-3.1-70b-versatile")
-    case "xai":
-      return xai(modelName || "grok-beta")
-    default:
-      throw new Error(`Unknown provider: ${providerName}`)
-  }
-}
-
-// Update provider usage
-function updateProviderUsage(providerName: string) {
-  const provider = providers[providerName]
-  if (provider) {
-    provider.requestCount++
-    provider.lastUsed = new Date()
-
-    // Set cooldown if approaching rate limit
-    if (provider.requestCount >= provider.maxRequests * 0.9) {
-      provider.cooldownUntil = new Date(Date.now() + 60000) // 1 minute cooldown
-    }
-  }
-}
-
-// Generate text with automatic fallback
-export async function generateTextWithFallback(
-  prompt: string,
-  systemPrompt?: string,
-  category?: string,
-  maxRetries = 3,
-): Promise<{ text: string; provider: string; model: string }> {
-  let lastError: Error | null = null
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const providerName = selectProvider(category)
-
-    if (!providerName) {
+    if (!provider) {
       throw new Error("No AI providers available")
     }
 
     try {
-      const model = getModelInstance(providerName)
+      const model = this.selectModel(provider, category)
+      provider.requestCount++
 
-      const result = await generateText({
+      const completion = await provider.client.chat.completions.create({
         model,
-        prompt,
-        system: systemPrompt,
-        maxTokens: 2000,
+        messages: [
+          {
+            role: "system",
+            content: systemPrompt || "You are a helpful AI assistant specialized in legal and financial services.",
+          },
+          {
+            role: "user",
+            content: prompt,
+          },
+        ],
+        max_tokens: 2000,
         temperature: 0.7,
       })
 
-      updateProviderUsage(providerName)
-
       return {
-        text: result.text,
-        provider: providerName,
-        model: providers[providerName].models[0],
+        text: completion.choices[0]?.message?.content || "No response generated",
+        provider: provider.name,
+        model,
+        usage: completion.usage,
       }
-    } catch (error) {
-      console.error(`Provider ${providerName} failed:`, error)
-      lastError = error as Error
+    } catch (error: any) {
+      console.error(`Provider ${provider.name} error:`, error)
+      provider.lastError = error.message
+      provider.available = false
 
-      // Mark provider as temporarily unavailable
-      const provider = providers[providerName]
-      if (provider) {
-        provider.cooldownUntil = new Date(Date.now() + 30000) // 30 second cooldown
-      }
+      // Re-enable after 5 minutes
+      setTimeout(
+        () => {
+          provider.available = true
+          provider.lastError = undefined
+        },
+        5 * 60 * 1000,
+      )
+
+      throw error
     }
   }
 
-  throw lastError || new Error("All AI providers failed")
-}
+  async streamResponse(prompt: string, systemPrompt?: string, category?: string) {
+    const provider = this.selectProvider(category)
 
-// Stream text with automatic fallback
-export async function streamTextWithFallback(prompt: string, systemPrompt?: string, category?: string) {
-  const providerName = selectProvider(category)
+    if (!provider) {
+      throw new Error("No AI providers available")
+    }
 
-  if (!providerName) {
-    throw new Error("No AI providers available")
+    try {
+      const model = this.selectModel(provider, category)
+      provider.requestCount++
+
+      const stream = await provider.client.chat.completions.create({
+        model,
+        messages: [
+          {
+            role: "system",
+            content: systemPrompt || "You are a helpful AI assistant specialized in legal and financial services.",
+          },
+          {
+            role: "user",
+            content: prompt,
+          },
+        ],
+        max_tokens: 2000,
+        temperature: 0.7,
+        stream: true,
+      })
+
+      return {
+        stream,
+        provider: provider.name,
+        model,
+      }
+    } catch (error: any) {
+      console.error(`Provider ${provider.name} streaming error:`, error)
+      provider.lastError = error.message
+      provider.available = false
+
+      setTimeout(
+        () => {
+          provider.available = true
+          provider.lastError = undefined
+        },
+        5 * 60 * 1000,
+      )
+
+      throw error
+    }
   }
 
-  try {
-    const model = getModelInstance(providerName)
+  getProviderStatus() {
+    const status: Record<string, any> = {}
 
-    const result = streamText({
-      model,
-      prompt,
-      system: systemPrompt,
-      maxTokens: 2000,
-      temperature: 0.7,
+    this.providers.forEach((provider, key) => {
+      status[key] = {
+        name: provider.name,
+        available: provider.available,
+        requestCount: provider.requestCount,
+        maxRequests: provider.maxRequests,
+        utilization: Math.round((provider.requestCount / provider.maxRequests) * 100),
+        lastError: provider.lastError,
+        models: provider.models,
+      }
     })
 
-    updateProviderUsage(providerName)
-    return result
-  } catch (error) {
-    console.error(`Streaming failed for provider ${providerName}:`, error)
-    throw error
+    return status
   }
-}
 
-// Get provider status for monitoring
-export function getProviderStatus() {
-  const available = getAvailableProviders()
-
-  return Object.entries(providers).map(([name, provider]) => ({
-    name: provider.name,
-    key: name,
-    configured: available.includes(name),
-    available: provider.isAvailable && !provider.cooldownUntil,
-    requestCount: provider.requestCount,
-    maxRequests: provider.maxRequests,
-    utilization: Math.round((provider.requestCount / provider.maxRequests) * 100),
-    lastUsed: provider.lastUsed,
-    cooldownUntil: provider.cooldownUntil,
-    models: provider.models,
-  }))
-}
-
-// Reset provider usage (for admin)
-export function resetProviderUsage(providerName?: string) {
-  if (providerName && providers[providerName]) {
-    providers[providerName].requestCount = 0
-    providers[providerName].cooldownUntil = undefined
-  } else {
-    // Reset all providers
-    Object.values(providers).forEach((provider) => {
+  resetProviderUsage(providerId?: string) {
+    if (providerId && this.providers.has(providerId)) {
+      const provider = this.providers.get(providerId)!
       provider.requestCount = 0
-      provider.cooldownUntil = undefined
-    })
+      provider.available = true
+      provider.lastError = undefined
+    } else {
+      // Reset all providers
+      this.providers.forEach((provider) => {
+        provider.requestCount = 0
+        provider.available = true
+        provider.lastError = undefined
+      })
+    }
+  }
+
+  async testProvider(providerId: string): Promise<boolean> {
+    const provider = this.providers.get(providerId)
+    if (!provider) return false
+
+    try {
+      await provider.client.chat.completions.create({
+        model: provider.models[0],
+        messages: [{ role: "user", content: "Test" }],
+        max_tokens: 5,
+      })
+      return true
+    } catch {
+      return false
+    }
   }
 }
 
-// Test provider connectivity
-export async function testProviderConnection(providerName: string): Promise<boolean> {
-  try {
-    const model = getModelInstance(providerName)
+export const aiRouter = new AIRouter()
 
-    await generateText({
-      model,
-      prompt: "Test connection",
-      maxTokens: 10,
-    })
+// Export functions for API routes
+export const generateTextWithFallback = (prompt: string, systemPrompt?: string, category?: string) =>
+  aiRouter.generateResponse(prompt, systemPrompt, category)
 
-    return true
-  } catch (error) {
-    console.error(`Provider ${providerName} connection test failed:`, error)
-    return false
-  }
-}
+export const streamTextWithFallback = (prompt: string, systemPrompt?: string, category?: string) =>
+  aiRouter.streamResponse(prompt, systemPrompt, category)
+
+export const getProviderStatus = () => aiRouter.getProviderStatus()
+
+export const resetProviderUsage = (providerId?: string) => aiRouter.resetProviderUsage(providerId)
+
+export const testProviderConnection = (providerId: string) => aiRouter.testProvider(providerId)

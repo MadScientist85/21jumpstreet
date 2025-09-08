@@ -1,26 +1,25 @@
 import { NextResponse } from "next/server"
-import { supabaseAdmin, fallbackTasks, isSupabaseConfigured } from "@/lib/supabase"
+import { supabase, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    let tasks
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.from("tasks").select("*").order("created_at", { ascending: false })
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.from("tasks").select("*").order("created_at", { ascending: false })
-
-      if (error) {
-        console.error("Database error:", error)
-        tasks = fallbackTasks
-      } else {
-        tasks = data || fallbackTasks
+      if (!error && data) {
+        return NextResponse.json({
+          success: true,
+          data: data,
+          source: "database",
+        })
       }
-    } else {
-      tasks = fallbackTasks
     }
 
+    // Fallback to static data
     return NextResponse.json({
       success: true,
-      data: tasks,
+      data: fallbackTasks,
+      source: "fallback",
     })
   } catch (error) {
     console.error("Tasks API error:", error)
@@ -28,6 +27,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       data: fallbackTasks,
+      source: "fallback",
     })
   }
 }
@@ -36,45 +36,23 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
 
-    const newTask = {
-      id: Date.now().toString(),
-      title: body.title,
-      description: body.description,
-      agent_id: body.agent_id,
-      user_id: body.user_id || "admin",
-      status: body.status || "pending",
-      priority: body.priority || "medium",
-      input_data: body.input_data || {},
-      output_data: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      completed_at: null,
-    }
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.from("tasks").insert([body]).select().single()
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.from("tasks").insert([newTask]).select().single()
-
-      if (error) {
-        console.error("Database insert error:", error)
+      if (!error && data) {
         return NextResponse.json({
           success: true,
-          data: newTask,
-          message: "Task created (fallback mode)",
+          data: data,
         })
       }
-
-      return NextResponse.json({
-        success: true,
-        data: data,
-        message: "Task created successfully",
-      })
-    } else {
-      return NextResponse.json({
-        success: true,
-        data: newTask,
-        message: "Task created (fallback mode)",
-      })
     }
+
+    // Fallback response
+    return NextResponse.json({
+      success: true,
+      data: { ...body, id: `task-${Date.now()}` },
+      message: "Task created (fallback mode)",
+    })
   } catch (error) {
     console.error("Create task error:", error)
 

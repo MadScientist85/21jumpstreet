@@ -11,9 +11,8 @@ export async function GET() {
         providers: status,
         timestamp: new Date().toISOString(),
         summary: {
-          total: status.length,
-          configured: status.filter((p) => p.configured).length,
-          available: status.filter((p) => p.available).length,
+          total: Object.keys(status).length,
+          available: Object.values(status).filter((p: any) => p.available).length,
         },
       },
     })

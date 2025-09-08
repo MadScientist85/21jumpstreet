@@ -1,30 +1,25 @@
 import { NextResponse } from "next/server"
-import { supabaseAdmin, fallbackAgents, isSupabaseConfigured } from "@/lib/supabase"
+import { supabase, isSupabaseConfigured, fallbackAgents } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    let agents
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.from("agents").select("*").order("created_at", { ascending: false })
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin
-        .from("agents")
-        .select("*")
-        .eq("active", true)
-        .order("created_at", { ascending: false })
-
-      if (error) {
-        console.error("Database error:", error)
-        agents = fallbackAgents
-      } else {
-        agents = data || fallbackAgents
+      if (!error && data) {
+        return NextResponse.json({
+          success: true,
+          data: data,
+          source: "database",
+        })
       }
-    } else {
-      agents = fallbackAgents
     }
 
+    // Fallback to static data
     return NextResponse.json({
       success: true,
-      data: agents,
+      data: fallbackAgents,
+      source: "fallback",
     })
   } catch (error) {
     console.error("Agents API error:", error)
@@ -32,6 +27,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       data: fallbackAgents,
+      source: "fallback",
     })
   }
 }
@@ -40,45 +36,23 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
 
-    const newAgent = {
-      id: Date.now().toString(),
-      name: body.name,
-      description: body.description,
-      system_prompt: body.system_prompt,
-      category: body.category,
-      model: body.model || "gpt-4o",
-      functions: body.functions || [],
-      examples: body.examples || [],
-      version: "1.0",
-      active: true,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.from("agents").insert([body]).select().single()
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.from("agents").insert([newAgent]).select().single()
-
-      if (error) {
-        console.error("Database insert error:", error)
+      if (!error && data) {
         return NextResponse.json({
           success: true,
-          data: newAgent,
-          message: "Agent created (fallback mode)",
+          data: data,
         })
       }
-
-      return NextResponse.json({
-        success: true,
-        data: data,
-        message: "Agent created successfully",
-      })
-    } else {
-      return NextResponse.json({
-        success: true,
-        data: newAgent,
-        message: "Agent created (fallback mode)",
-      })
     }
+
+    // Fallback response
+    return NextResponse.json({
+      success: true,
+      data: { ...body, id: `agent-${Date.now()}` },
+      message: "Agent created (fallback mode)",
+    })
   } catch (error) {
     console.error("Create agent error:", error)
 

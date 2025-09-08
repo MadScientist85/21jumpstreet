@@ -1,44 +1,46 @@
 import { NextResponse } from "next/server"
-import { supabaseAdmin, fallbackTasks, isSupabaseConfigured } from "@/lib/supabase"
+import { supabase, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
 
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
-    let task
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.from("tasks").select("*").eq("id", id).single()
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.from("tasks").select("*").eq("id", id).single()
 
-      if (error || !data) {
-        task = fallbackTasks.find((t) => t.id === id)
-      } else {
-        task = data
+      if (!error && data) {
+        return NextResponse.json({
+          success: true,
+          data: data,
+        })
       }
-    } else {
-      task = fallbackTasks.find((t) => t.id === id)
     }
 
-    if (!task) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Task not found",
-        },
-        { status: 404 },
-      )
+    // Fallback to static data
+    const task = fallbackTasks.find((t) => t.id === id)
+
+    if (task) {
+      return NextResponse.json({
+        success: true,
+        data: task,
+        source: "fallback",
+      })
     }
 
-    return NextResponse.json({
-      success: true,
-      data: task,
-    })
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Task not found",
+      },
+      { status: 404 },
+    )
   } catch (error) {
     console.error("Get task error:", error)
 
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to fetch task",
+        error: "Failed to get task",
       },
       { status: 500 },
     )
@@ -50,37 +52,23 @@ export async function PUT(request: Request, { params }: { params: { id: string }
     const { id } = params
     const body = await request.json()
 
-    const updatedTask = {
-      ...body,
-      id,
-      updated_at: new Date().toISOString(),
-      completed_at: body.status === "completed" ? new Date().toISOString() : null,
-    }
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.from("tasks").update(body).eq("id", id).select().single()
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.from("tasks").update(updatedTask).eq("id", id).select().single()
-
-      if (error) {
-        console.error("Database update error:", error)
+      if (!error && data) {
         return NextResponse.json({
           success: true,
-          data: updatedTask,
-          message: "Task updated (fallback mode)",
+          data: data,
         })
       }
-
-      return NextResponse.json({
-        success: true,
-        data: data,
-        message: "Task updated successfully",
-      })
-    } else {
-      return NextResponse.json({
-        success: true,
-        data: updatedTask,
-        message: "Task updated (fallback mode)",
-      })
     }
+
+    // Fallback response
+    return NextResponse.json({
+      success: true,
+      data: { ...body, id },
+      message: "Task updated (fallback mode)",
+    })
   } catch (error) {
     console.error("Update task error:", error)
 
@@ -98,17 +86,21 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
   try {
     const { id } = params
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { error } = await supabaseAdmin.from("tasks").delete().eq("id", id)
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from("tasks").delete().eq("id", id)
 
-      if (error) {
-        console.error("Database delete error:", error)
+      if (!error) {
+        return NextResponse.json({
+          success: true,
+          message: "Task deleted successfully",
+        })
       }
     }
 
+    // Fallback response
     return NextResponse.json({
       success: true,
-      message: "Task deleted successfully",
+      message: "Task deleted (fallback mode)",
     })
   } catch (error) {
     console.error("Delete task error:", error)
