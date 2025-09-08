@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server"
-import { aiRouter } from "@/lib/ai-router"
-import { supabase, fallbackAgents } from "@/lib/supabase"
+import { generateTextWithFallback } from "@/lib/ai-router"
+import { supabaseAdmin, fallbackAgents, isSupabaseConfigured } from "@/lib/supabase"
 
 export async function POST(request: Request) {
   try {
-    const { message, agentId, conversationHistory = [] } = await request.json()
+    const body = await request.json()
+    const { message, agentId, conversationHistory = [] } = body
 
     if (!message) {
       return NextResponse.json(
@@ -18,18 +19,22 @@ export async function POST(request: Request) {
 
     // Get agent details
     let agent
-    if (supabase && agentId) {
-      try {
-        const { data } = await supabase.from("agents").select("*").eq("id", agentId).single()
-        agent = data
-      } catch (dbError) {
-        console.log("Database unavailable, using fallback agent")
-      }
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      const { data } = await supabaseAdmin.from("agents").select("*").eq("id", agentId).single()
+
+      agent = data || fallbackAgents.find((a) => a.id === agentId)
+    } else {
+      agent = fallbackAgents.find((a) => a.id === agentId)
     }
 
-    // Fallback to first agent if not found
     if (!agent) {
-      agent = fallbackAgents.find((a) => a.id === agentId) || fallbackAgents[0]
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Agent not found",
+        },
+        { status: 404 },
+      )
     }
 
     // Build conversation context
@@ -41,24 +46,48 @@ export async function POST(request: Request) {
         .join("\n")
     }
 
+    // Create full prompt
     const fullPrompt = conversationContext
       ? `Previous conversation:\n${conversationContext}\n\nUser: ${message}`
-      : message
+      : `User: ${message}`
 
-    // Generate AI response
-    const response = await aiRouter.generateResponse(fullPrompt, agent.system_prompt, agent.category)
+    // Generate response using AI router
+    const result = await generateTextWithFallback(fullPrompt, agent.system_prompt, agent.category)
+
+    // Log the interaction
+    if (isSupabaseConfigured() && supabaseAdmin) {
+      try {
+        await supabaseAdmin.from("activity_logs").insert([
+          {
+            agent_id: agentId,
+            action: "chat_interaction",
+            details: {
+              user_message: message,
+              ai_response: result.text.substring(0, 200),
+              provider: result.provider,
+              model: result.model,
+            },
+          },
+        ])
+      } catch (logError) {
+        console.error("Failed to log interaction:", logError)
+      }
+    }
 
     return NextResponse.json({
       success: true,
       data: {
-        message: response.text,
+        message: result.text,
         agent: {
           id: agent.id,
           name: agent.name,
           category: agent.category,
         },
-        provider: response.provider,
-        usage: response.usage,
+        metadata: {
+          provider: result.provider,
+          model: result.model,
+          timestamp: new Date().toISOString(),
+        },
       },
     })
   } catch (error) {
@@ -67,12 +96,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Failed to generate response",
-        fallback: {
-          message:
-            "I'm currently experiencing technical difficulties. Please try again in a moment. In the meantime, I'm here to help with legal and financial services including surplus funds recovery, credit repair, debt collection, government contracts, and trust management.",
-          agent: { id: "1", name: "LEGACORE Assistant", category: "general" },
-        },
+        error: error instanceof Error ? error.message : "Failed to process chat message",
       },
       { status: 500 },
     )

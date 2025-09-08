@@ -1,21 +1,25 @@
 import { NextResponse } from "next/server"
-import { aiRouter } from "@/lib/ai-router"
+import { getProviderStatus, resetProviderUsage, testProviderConnection } from "@/lib/ai-router"
 
 export async function GET() {
   try {
-    const status = aiRouter.getProviderStatus()
+    const status = getProviderStatus()
 
     return NextResponse.json({
       success: true,
       data: {
         providers: status,
         timestamp: new Date().toISOString(),
-        totalProviders: Object.keys(status).length,
-        availableProviders: Object.values(status).filter((p: any) => p.available).length,
+        summary: {
+          total: status.length,
+          configured: status.filter((p) => p.configured).length,
+          available: status.filter((p) => p.available).length,
+        },
       },
     })
   } catch (error) {
     console.error("AI Status API error:", error)
+
     return NextResponse.json(
       {
         success: false,
@@ -28,34 +32,53 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { action, providerId } = await request.json()
+    const body = await request.json()
+    const { action, provider } = body
 
-    if (action === "reset") {
-      if (providerId) {
-        aiRouter.resetProvider(providerId)
-      } else {
-        aiRouter.resetAllProviders()
-      }
+    switch (action) {
+      case "reset":
+        resetProviderUsage(provider)
+        return NextResponse.json({
+          success: true,
+          message: provider ? `Reset ${provider} usage` : "Reset all provider usage",
+        })
 
-      return NextResponse.json({
-        success: true,
-        message: providerId ? `Reset ${providerId}` : "Reset all providers",
-      })
+      case "test":
+        if (!provider) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "Provider name required for test",
+            },
+            { status: 400 },
+          )
+        }
+
+        const isConnected = await testProviderConnection(provider)
+        return NextResponse.json({
+          success: true,
+          data: {
+            provider,
+            connected: isConnected,
+          },
+        })
+
+      default:
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Invalid action",
+          },
+          { status: 400 },
+        )
     }
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Invalid action",
-      },
-      { status: 400 },
-    )
   } catch (error) {
     console.error("AI Status POST error:", error)
+
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to update AI status",
+        error: "Failed to process request",
       },
       { status: 500 },
     )

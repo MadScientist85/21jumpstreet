@@ -1,47 +1,65 @@
 import { NextResponse } from "next/server"
-import { supabase, fallbackTasks, fallbackAgents } from "@/lib/supabase"
+import { supabaseAdmin, fallbackTasks, fallbackActivityLogs, isSupabaseConfigured } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    let tasks, agents, analytics
+    let tasks, activityLogs
 
-    if (supabase) {
+    if (isSupabaseConfigured() && supabaseAdmin) {
       // Try to fetch from database
-      try {
-        const [tasksResult, agentsResult] = await Promise.all([
-          supabase.from("tasks").select("*"),
-          supabase.from("agents").select("*"),
-        ])
+      const [tasksResult, logsResult] = await Promise.all([
+        supabaseAdmin.from("tasks").select("*"),
+        supabaseAdmin.from("activity_logs").select("*").order("created_at", { ascending: false }).limit(10),
+      ])
 
-        tasks = tasksResult.data || fallbackTasks
-        agents = agentsResult.data || fallbackAgents
-      } catch (dbError) {
-        console.log("Database unavailable, using fallback data")
-        tasks = fallbackTasks
-        agents = fallbackAgents
-      }
+      tasks = tasksResult.data || fallbackTasks
+      activityLogs = logsResult.data || fallbackActivityLogs
     } else {
+      // Use fallback data
       tasks = fallbackTasks
-      agents = fallbackAgents
+      activityLogs = fallbackActivityLogs
     }
 
     // Calculate analytics
-    analytics = {
-      totalTasks: tasks.length,
-      completedTasks: tasks.filter((t: any) => t.status === "completed").length,
-      activeTasks: tasks.filter((t: any) => t.status === "in_progress").length,
-      totalAgents: agents.length,
-      recentActivity: tasks.slice(0, 5).map((task: any) => ({
-        id: task.id,
-        title: task.title,
-        status: task.status,
-        created_at: task.created_at,
-      })),
-    }
+    const totalTasks = tasks.length
+    const completedTasks = tasks.filter((task: any) => task.status === "completed").length
+    const pendingTasks = tasks.filter((task: any) => task.status === "pending").length
+    const inProgressTasks = tasks.filter((task: any) => task.status === "in_progress").length
+
+    const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
+
+    // Task distribution by category
+    const tasksByCategory = tasks.reduce((acc: any, task: any) => {
+      const category = task.category || "general"
+      acc[category] = (acc[category] || 0) + 1
+      return acc
+    }, {})
+
+    // Recent activity
+    const recentActivity = activityLogs.slice(0, 5).map((log: any) => ({
+      id: log.id,
+      action: log.action,
+      details: log.details,
+      timestamp: log.created_at,
+    }))
 
     return NextResponse.json({
       success: true,
-      data: analytics,
+      data: {
+        overview: {
+          totalTasks,
+          completedTasks,
+          pendingTasks,
+          inProgressTasks,
+          completionRate,
+        },
+        tasksByCategory,
+        recentActivity,
+        systemStatus: {
+          database: isSupabaseConfigured() ? "connected" : "fallback",
+          aiProviders: ["openai", "groq", "xai"].filter((provider) => process.env[`${provider.toUpperCase()}_API_KEY`]),
+        },
+      },
     })
   } catch (error) {
     console.error("Analytics API error:", error)
@@ -50,18 +68,29 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       data: {
-        totalTasks: 2,
-        completedTasks: 1,
-        activeTasks: 1,
-        totalAgents: 5,
+        overview: {
+          totalTasks: 2,
+          completedTasks: 1,
+          pendingTasks: 0,
+          inProgressTasks: 1,
+          completionRate: 50,
+        },
+        tasksByCategory: {
+          "surplus-funds": 1,
+          "credit-repair": 1,
+        },
         recentActivity: [
           {
             id: "1",
-            title: "Research surplus funds for Johnson property",
-            status: "in_progress",
-            created_at: new Date().toISOString(),
+            action: "task_created",
+            details: { task_title: "Research surplus funds" },
+            timestamp: new Date().toISOString(),
           },
         ],
+        systemStatus: {
+          database: "fallback",
+          aiProviders: ["openai"],
+        },
       },
     })
   }
