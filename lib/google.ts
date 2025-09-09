@@ -1,427 +1,356 @@
 import { google } from "googleapis"
 
-// Environment validation
-const isGoogleConfigured = () => {
-  return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI)
+interface GoogleConfig {
+  clientId?: string
+  clientSecret?: string
+  redirectUri?: string
+  serviceAccountKey?: string
+  serviceAccountEmail?: string
+  privateKey?: string
 }
 
-const isServiceAccountConfigured = () => {
-  return !!(process.env.GOOGLE_SERVICE_ACCOUNT_KEY || process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL)
-}
+class GoogleIntegration {
+  private config: GoogleConfig
+  private auth: any
 
-// OAuth2 client setup
-let oauth2Client: any = null
-if (isGoogleConfigured()) {
-  oauth2Client = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GOOGLE_REDIRECT_URI,
-  )
-}
-
-// Service account setup
-let serviceAuth: any = null
-if (isServiceAccountConfigured()) {
-  try {
-    const serviceAccountKey = process.env.GOOGLE_SERVICE_ACCOUNT_KEY
-      ? JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_KEY)
-      : {
-          client_email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-          private_key: process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
-        }
-
-    serviceAuth = new google.auth.GoogleAuth({
-      credentials: serviceAccountKey,
-      scopes: [
-        "https://www.googleapis.com/auth/drive",
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/gmail.send",
-      ],
-    })
-  } catch (error) {
-    console.warn("Failed to initialize Google service account:", error)
-  }
-}
-
-export interface GoogleAuthResult {
-  success: boolean
-  authUrl?: string
-  error?: string
-}
-
-export interface GoogleFileResult {
-  success: boolean
-  fileId?: string
-  webViewLink?: string
-  error?: string
-}
-
-export interface GoogleSheetResult {
-  success: boolean
-  spreadsheetId?: string
-  webViewLink?: string
-  data?: any[][]
-  error?: string
-}
-
-export interface GoogleEmailResult {
-  success: boolean
-  messageId?: string
-  error?: string
-}
-
-// OAuth2 Authentication
-export async function getGoogleAuthUrl(): Promise<GoogleAuthResult> {
-  try {
-    if (!oauth2Client) {
-      return {
-        success: false,
-        error:
-          "Google OAuth not configured. Please set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI",
-      }
-    }
-
-    const authUrl = oauth2Client.generateAuthUrl({
-      access_type: "offline",
-      scope: [
-        "https://www.googleapis.com/auth/drive",
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/gmail.send",
-      ],
-    })
-
-    return {
-      success: true,
-      authUrl,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to generate auth URL",
+  constructor() {
+    this.config = {
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      redirectUri: process.env.GOOGLE_REDIRECT_URI,
+      serviceAccountKey: process.env.GOOGLE_SERVICE_ACCOUNT_KEY,
+      serviceAccountEmail: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+      privateKey: process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
     }
   }
-}
 
-export async function exchangeCodeForTokens(code: string): Promise<GoogleAuthResult> {
-  try {
-    if (!oauth2Client) {
-      return {
-        success: false,
-        error: "Google OAuth not configured",
+  async initializeAuth(accessToken?: string) {
+    try {
+      if (accessToken) {
+        // OAuth2 authentication
+        this.auth = new google.auth.OAuth2(this.config.clientId, this.config.clientSecret, this.config.redirectUri)
+        this.auth.setCredentials({ access_token: accessToken })
+      } else if (this.config.serviceAccountKey && this.config.serviceAccountEmail) {
+        // Service account authentication
+        this.auth = new google.auth.GoogleAuth({
+          credentials: {
+            client_email: this.config.serviceAccountEmail,
+            private_key: this.config.privateKey,
+          },
+          scopes: [
+            "https://www.googleapis.com/auth/drive",
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/gmail.send",
+          ],
+        })
+      } else {
+        throw new Error("No valid Google authentication configuration found")
       }
-    }
-
-    const { tokens } = await oauth2Client.getToken(code)
-    oauth2Client.setCredentials(tokens)
-
-    return {
-      success: true,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to exchange code for tokens",
+      return true
+    } catch (error) {
+      console.error("Google auth initialization failed:", error)
+      return false
     }
   }
-}
 
-// Google Drive Operations
-export async function uploadToDrive(
-  fileName: string,
-  fileContent: Buffer | string,
-  mimeType: string,
-  folderId?: string,
-): Promise<GoogleFileResult> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
+  async connectDrive(accessToken?: string) {
+    try {
+      const authSuccess = await this.initializeAuth(accessToken)
+      if (!authSuccess) {
+        throw new Error("Authentication failed")
+      }
+
+      const drive = google.drive({ version: "v3", auth: this.auth })
+
+      // Test connection by listing files
+      const response = await drive.files.list({
+        pageSize: 1,
+        fields: "files(id, name)",
+      })
+
+      return {
+        success: true,
+        service: drive,
+        message: "Google Drive connected successfully",
+      }
+    } catch (error) {
+      console.error("Google Drive connection failed:", error)
       return {
         success: false,
-        error: "Google authentication not configured",
+        service: null,
+        message: error instanceof Error ? error.message : "Unknown error",
       }
-    }
-
-    const drive = google.drive({ version: "v3", auth })
-
-    const fileMetadata: any = {
-      name: fileName,
-    }
-
-    if (folderId) {
-      fileMetadata.parents = [folderId]
-    }
-
-    const media = {
-      mimeType,
-      body: typeof fileContent === "string" ? fileContent : fileContent.toString(),
-    }
-
-    const response = await drive.files.create({
-      requestBody: fileMetadata,
-      media,
-      fields: "id,webViewLink",
-    })
-
-    return {
-      success: true,
-      fileId: response.data.id || undefined,
-      webViewLink: response.data.webViewLink || undefined,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to upload to Drive",
     }
   }
-}
 
-export async function downloadFromDrive(
-  fileId: string,
-): Promise<{ success: boolean; content?: string; error?: string }> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
+  async connectSheets(accessToken?: string) {
+    try {
+      const authSuccess = await this.initializeAuth(accessToken)
+      if (!authSuccess) {
+        throw new Error("Authentication failed")
+      }
+
+      const sheets = google.sheets({ version: "v4", auth: this.auth })
+
+      return {
+        success: true,
+        service: sheets,
+        message: "Google Sheets connected successfully",
+      }
+    } catch (error) {
+      console.error("Google Sheets connection failed:", error)
       return {
         success: false,
-        error: "Google authentication not configured",
+        service: null,
+        message: error instanceof Error ? error.message : "Unknown error",
       }
-    }
-
-    const drive = google.drive({ version: "v3", auth })
-
-    const response = await drive.files.get({
-      fileId,
-      alt: "media",
-    })
-
-    return {
-      success: true,
-      content: response.data as string,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to download from Drive",
     }
   }
-}
 
-// Google Sheets Operations
-export async function createSheet(title: string, headers?: string[]): Promise<GoogleSheetResult> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
+  async connectGmail(accessToken?: string) {
+    try {
+      const authSuccess = await this.initializeAuth(accessToken)
+      if (!authSuccess) {
+        throw new Error("Authentication failed")
+      }
+
+      const gmail = google.gmail({ version: "v1", auth: this.auth })
+
+      return {
+        success: true,
+        service: gmail,
+        message: "Gmail connected successfully",
+      }
+    } catch (error) {
+      console.error("Gmail connection failed:", error)
       return {
         success: false,
-        error: "Google authentication not configured",
+        service: null,
+        message: error instanceof Error ? error.message : "Unknown error",
       }
     }
+  }
 
-    const sheets = google.sheets({ version: "v4", auth })
+  async uploadToDrive(fileName: string, fileBuffer: Buffer, mimeType: string, folderId?: string) {
+    try {
+      const driveConnection = await this.connectDrive()
+      if (!driveConnection.success || !driveConnection.service) {
+        throw new Error("Drive connection failed")
+      }
 
-    const response = await sheets.spreadsheets.create({
-      requestBody: {
+      const fileMetadata: any = {
+        name: fileName,
+      }
+
+      if (folderId) {
+        fileMetadata.parents = [folderId]
+      }
+
+      const media = {
+        mimeType,
+        body: fileBuffer,
+      }
+
+      const response = await driveConnection.service.files.create({
+        requestBody: fileMetadata,
+        media,
+        fields: "id, name, webViewLink",
+      })
+
+      return {
+        success: true,
+        fileId: response.data.id,
+        fileName: response.data.name,
+        webViewLink: response.data.webViewLink,
+      }
+    } catch (error) {
+      console.error("Drive upload failed:", error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+      }
+    }
+  }
+
+  async createSpreadsheet(title: string, data?: any[][]) {
+    try {
+      const sheetsConnection = await this.connectSheets()
+      if (!sheetsConnection.success || !sheetsConnection.service) {
+        throw new Error("Sheets connection failed")
+      }
+
+      const resource = {
         properties: {
           title,
         },
-        sheets: [
-          {
-            properties: {
-              title: "Sheet1",
-            },
+      }
+
+      const response = await sheetsConnection.service.spreadsheets.create({
+        requestBody: resource,
+        fields: "spreadsheetId, spreadsheetUrl",
+      })
+
+      const spreadsheetId = response.data.spreadsheetId
+      const spreadsheetUrl = response.data.spreadsheetUrl
+
+      // Add data if provided
+      if (data && data.length > 0 && spreadsheetId) {
+        await sheetsConnection.service.spreadsheets.values.update({
+          spreadsheetId,
+          range: "A1",
+          valueInputOption: "RAW",
+          requestBody: {
+            values: data,
           },
-        ],
-      },
-    })
+        })
+      }
 
-    const spreadsheetId = response.data.spreadsheetId
-
-    // Add headers if provided
-    if (headers && headers.length > 0 && spreadsheetId) {
-      await sheets.spreadsheets.values.update({
+      return {
+        success: true,
         spreadsheetId,
-        range: "Sheet1!A1",
-        valueInputOption: "RAW",
+        spreadsheetUrl,
+      }
+    } catch (error) {
+      console.error("Spreadsheet creation failed:", error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+      }
+    }
+  }
+
+  async sendEmail(to: string, subject: string, body: string, isHtml = false) {
+    try {
+      const gmailConnection = await this.connectGmail()
+      if (!gmailConnection.success || !gmailConnection.service) {
+        throw new Error("Gmail connection failed")
+      }
+
+      const message = [
+        `To: ${to}`,
+        `Subject: ${subject}`,
+        `Content-Type: ${isHtml ? "text/html" : "text/plain"}; charset=utf-8`,
+        "",
+        body,
+      ].join("\n")
+
+      const encodedMessage = Buffer.from(message).toString("base64").replace(/\+/g, "-").replace(/\//g, "_")
+
+      const response = await gmailConnection.service.users.messages.send({
+        userId: "me",
         requestBody: {
-          values: [headers],
+          raw: encodedMessage,
         },
       })
-    }
 
-    return {
-      success: true,
-      spreadsheetId: spreadsheetId || undefined,
-      webViewLink: response.data.spreadsheetUrl || undefined,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to create sheet",
-    }
-  }
-}
-
-export async function readSheet(spreadsheetId: string, range = "Sheet1"): Promise<GoogleSheetResult> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
       return {
-        success: false,
-        error: "Google authentication not configured",
+        success: true,
+        messageId: response.data.id,
       }
-    }
-
-    const sheets = google.sheets({ version: "v4", auth })
-
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range,
-    })
-
-    return {
-      success: true,
-      data: response.data.values || [],
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to read sheet",
-    }
-  }
-}
-
-export async function writeToSheet(spreadsheetId: string, range: string, values: any[][]): Promise<GoogleSheetResult> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
-      return {
-        success: false,
-        error: "Google authentication not configured",
-      }
-    }
-
-    const sheets = google.sheets({ version: "v4", auth })
-
-    await sheets.spreadsheets.values.update({
-      spreadsheetId,
-      range,
-      valueInputOption: "RAW",
-      requestBody: {
-        values,
-      },
-    })
-
-    return {
-      success: true,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to write to sheet",
-    }
-  }
-}
-
-// Gmail Operations
-export async function sendEmail(to: string, subject: string, body: string, isHtml = false): Promise<GoogleEmailResult> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
-      return {
-        success: false,
-        error: "Google authentication not configured",
-      }
-    }
-
-    const gmail = google.gmail({ version: "v1", auth })
-
-    const message = [
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      `Content-Type: ${isHtml ? "text/html" : "text/plain"}; charset=utf-8`,
-      "",
-      body,
-    ].join("\n")
-
-    const encodedMessage = Buffer.from(message).toString("base64").replace(/\+/g, "-").replace(/\//g, "_")
-
-    const response = await gmail.users.messages.send({
-      userId: "me",
-      requestBody: {
-        raw: encodedMessage,
-      },
-    })
-
-    return {
-      success: true,
-      messageId: response.data.id || undefined,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to send email",
-    }
-  }
-}
-
-// Utility functions
-export function getGoogleStatus() {
-  return {
-    oauth2Configured: isGoogleConfigured(),
-    serviceAccountConfigured: isServiceAccountConfigured(),
-    hasAnyAuth: isGoogleConfigured() || isServiceAccountConfigured(),
-  }
-}
-
-export async function testGoogleConnection(): Promise<{ success: boolean; services: string[]; error?: string }> {
-  try {
-    const auth = serviceAuth || oauth2Client
-    if (!auth) {
-      return {
-        success: false,
-        services: [],
-        error: "No Google authentication configured",
-      }
-    }
-
-    const services: string[] = []
-
-    // Test Drive
-    try {
-      const drive = google.drive({ version: "v3", auth })
-      await drive.files.list({ pageSize: 1 })
-      services.push("Drive")
     } catch (error) {
-      console.warn("Drive test failed:", error)
+      console.error("Email send failed:", error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+      }
     }
+  }
 
-    // Test Sheets
+  async getAuthUrl() {
     try {
-      const sheets = google.sheets({ version: "v4", auth })
-      // This is a minimal test that doesn't require a specific spreadsheet
-      services.push("Sheets")
-    } catch (error) {
-      console.warn("Sheets test failed:", error)
-    }
+      if (!this.config.clientId || !this.config.clientSecret || !this.config.redirectUri) {
+        throw new Error("OAuth configuration missing")
+      }
 
-    // Test Gmail
+      const oauth2Client = new google.auth.OAuth2(
+        this.config.clientId,
+        this.config.clientSecret,
+        this.config.redirectUri,
+      )
+
+      const scopes = [
+        "https://www.googleapis.com/auth/drive",
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/gmail.send",
+      ]
+
+      const url = oauth2Client.generateAuthUrl({
+        access_type: "offline",
+        scope: scopes,
+      })
+
+      return { success: true, url }
+    } catch (error) {
+      console.error("Auth URL generation failed:", error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+      }
+    }
+  }
+
+  async exchangeCodeForTokens(code: string) {
     try {
-      const gmail = google.gmail({ version: "v1", auth })
-      await gmail.users.getProfile({ userId: "me" })
-      services.push("Gmail")
-    } catch (error) {
-      console.warn("Gmail test failed:", error)
-    }
+      if (!this.config.clientId || !this.config.clientSecret || !this.config.redirectUri) {
+        throw new Error("OAuth configuration missing")
+      }
 
-    return {
-      success: services.length > 0,
-      services,
-    }
-  } catch (error) {
-    return {
-      success: false,
-      services: [],
-      error: error instanceof Error ? error.message : "Connection test failed",
+      const oauth2Client = new google.auth.OAuth2(
+        this.config.clientId,
+        this.config.clientSecret,
+        this.config.redirectUri,
+      )
+
+      const { tokens } = await oauth2Client.getToken(code)
+
+      return {
+        success: true,
+        tokens,
+      }
+    } catch (error) {
+      console.error("Token exchange failed:", error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
+      }
     }
   }
 }
+
+// Export singleton instance
+export const googleIntegration = new GoogleIntegration()
+
+// Export utility functions
+export async function connectDrive(accessToken?: string) {
+  return googleIntegration.connectDrive(accessToken)
+}
+
+export async function connectSheets(accessToken?: string) {
+  return googleIntegration.connectSheets(accessToken)
+}
+
+export async function connectGmail(accessToken?: string) {
+  return googleIntegration.connectGmail(accessToken)
+}
+
+export async function uploadToDrive(fileName: string, fileBuffer: Buffer, mimeType: string, folderId?: string) {
+  return googleIntegration.uploadToDrive(fileName, fileBuffer, mimeType, folderId)
+}
+
+export async function createSpreadsheet(title: string, data?: any[][]) {
+  return googleIntegration.createSpreadsheet(title, data)
+}
+
+export async function sendEmail(to: string, subject: string, body: string, isHtml = false) {
+  return googleIntegration.sendEmail(to, subject, body, isHtml)
+}
+
+export async function getGoogleAuthUrl() {
+  return googleIntegration.getAuthUrl()
+}
+
+export async function exchangeCodeForTokens(code: string) {
+  return googleIntegration.exchangeCodeForTokens(code)
+}
+
+export default googleIntegration

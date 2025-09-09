@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useCallback } from "react"
 import { useDropzone } from "react-dropzone"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -8,20 +8,7 @@ import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { toast } from "sonner"
-import {
-  Upload,
-  Download,
-  File,
-  FileText,
-  ImageIcon,
-  Video,
-  Music,
-  Archive,
-  Trash2,
-  Eye,
-  Share2,
-  FolderOpen,
-} from "lucide-react"
+import { Upload, Download, Trash2, File, ImageIcon, FileText, Archive } from "lucide-react"
 
 interface FileItem {
   id: string
@@ -29,33 +16,190 @@ interface FileItem {
   size: number
   type: string
   url?: string
-  uploadedAt: Date
+  uploadProgress?: number
   status: "uploading" | "completed" | "error"
-  progress?: number
+  createdAt: Date
 }
 
 interface FileManagerProps {
-  maxFileSize?: number // in MB
-  allowedTypes?: string[]
-  onFileUpload?: (file: File) => Promise<string>
-  onFileDelete?: (fileId: string) => Promise<void>
+  onFileUpload?: (file: File) => Promise<{ success: boolean; url?: string; error?: string }>
+  onFileDelete?: (fileId: string) => Promise<{ success: boolean; error?: string }>
+  maxFileSize?: number
+  acceptedFileTypes?: string[]
+  showGoogleDriveIntegration?: boolean
 }
 
-export function FileManager({
-  maxFileSize = 10,
-  allowedTypes = ["image/*", "application/pdf", "text/*", ".docx", ".xlsx"],
+export default function FileManager({
   onFileUpload,
   onFileDelete,
+  maxFileSize = 10 * 1024 * 1024, // 10MB default
+  acceptedFileTypes = ["image/*", "application/pdf", "text/*", ".docx", ".xlsx"],
+  showGoogleDriveIntegration = true,
 }: FileManagerProps) {
   const [files, setFiles] = useState<FileItem[]>([])
   const [isUploading, setIsUploading] = useState(false)
+  const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
+
+  const onDrop = useCallback(
+    async (acceptedFiles: File[]) => {
+      setIsUploading(true)
+
+      for (const file of acceptedFiles) {
+        if (file.size > maxFileSize) {
+          toast.error(`File ${file.name} is too large. Maximum size is ${maxFileSize / 1024 / 1024}MB`)
+          continue
+        }
+
+        const fileItem: FileItem = {
+          id: Math.random().toString(36).substr(2, 9),
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          uploadProgress: 0,
+          status: "uploading",
+          createdAt: new Date(),
+        }
+
+        setFiles((prev) => [...prev, fileItem])
+
+        try {
+          // Simulate upload progress
+          const progressInterval = setInterval(() => {
+            setFiles((prev) =>
+              prev.map((f) =>
+                f.id === fileItem.id ? { ...f, uploadProgress: Math.min((f.uploadProgress || 0) + 10, 90) } : f,
+              ),
+            )
+          }, 200)
+
+          let uploadResult = { success: false, url: "", error: "No upload handler provided" }
+
+          if (onFileUpload) {
+            uploadResult = await onFileUpload(file)
+          } else {
+            // Default upload to Vercel Blob
+            const formData = new FormData()
+            formData.append("file", file)
+
+            const response = await fetch("/api/upload", {
+              method: "POST",
+              body: formData,
+            })
+
+            if (response.ok) {
+              const result = await response.json()
+              uploadResult = { success: true, url: result.url }
+            } else {
+              const error = await response.text()
+              uploadResult = { success: false, error }
+            }
+          }
+
+          clearInterval(progressInterval)
+
+          if (uploadResult.success) {
+            setFiles((prev) =>
+              prev.map((f) =>
+                f.id === fileItem.id ? { ...f, uploadProgress: 100, status: "completed", url: uploadResult.url } : f,
+              ),
+            )
+            toast.success(`${file.name} uploaded successfully`)
+          } else {
+            setFiles((prev) => prev.map((f) => (f.id === fileItem.id ? { ...f, status: "error" } : f)))
+            toast.error(`Failed to upload ${file.name}: ${uploadResult.error}`)
+          }
+        } catch (error) {
+          setFiles((prev) => prev.map((f) => (f.id === fileItem.id ? { ...f, status: "error" } : f)))
+          toast.error(`Error uploading ${file.name}: ${error instanceof Error ? error.message : "Unknown error"}`)
+        }
+      }
+
+      setIsUploading(false)
+    },
+    [maxFileSize, onFileUpload],
+  )
+
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    accept: acceptedFileTypes.reduce((acc, type) => ({ ...acc, [type]: [] }), {}),
+    maxSize: maxFileSize,
+    multiple: true,
+  })
+
+  const handleDelete = async (fileId: string) => {
+    const file = files.find((f) => f.id === fileId)
+    if (!file) return
+
+    try {
+      let deleteResult = { success: false, error: "No delete handler provided" }
+
+      if (onFileDelete) {
+        deleteResult = await onFileDelete(fileId)
+      } else {
+        // Default delete from Vercel Blob
+        const response = await fetch(`/api/upload?fileId=${fileId}`, {
+          method: "DELETE",
+        })
+
+        if (response.ok) {
+          deleteResult = { success: true }
+        } else {
+          const error = await response.text()
+          deleteResult = { success: false, error }
+        }
+      }
+
+      if (deleteResult.success) {
+        setFiles((prev) => prev.filter((f) => f.id !== fileId))
+        toast.success(`${file.name} deleted successfully`)
+      } else {
+        toast.error(`Failed to delete ${file.name}: ${deleteResult.error}`)
+      }
+    } catch (error) {
+      toast.error(`Error deleting ${file.name}: ${error instanceof Error ? error.message : "Unknown error"}`)
+    }
+  }
+
+  const handleDownload = (file: FileItem) => {
+    if (file.url) {
+      const link = document.createElement("a")
+      link.href = file.url
+      link.download = file.name
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    }
+  }
+
+  const connectGoogleDrive = async () => {
+    try {
+      const response = await fetch("/api/google/auth-url")
+      const result = await response.json()
+
+      if (result.success && result.authUrl) {
+        window.open(result.authUrl, "_blank", "width=500,height=600")
+        // Listen for auth completion
+        const checkAuth = setInterval(async () => {
+          const authResponse = await fetch("/api/google/status")
+          const authResult = await authResponse.json()
+          if (authResult.connected) {
+            setGoogleDriveConnected(true)
+            clearInterval(checkAuth)
+            toast.success("Google Drive connected successfully")
+          }
+        }, 2000)
+      } else {
+        toast.error("Failed to get Google auth URL")
+      }
+    } catch (error) {
+      toast.error("Error connecting to Google Drive")
+    }
+  }
 
   const getFileIcon = (type: string) => {
     if (type.startsWith("image/")) return <ImageIcon className="h-4 w-4" />
-    if (type.startsWith("video/")) return <Video className="h-4 w-4" />
-    if (type.startsWith("audio/")) return <Music className="h-4 w-4" />
     if (type.includes("pdf") || type.includes("document")) return <FileText className="h-4 w-4" />
-    if (type.includes("zip") || type.includes("rar")) return <Archive className="h-4 w-4" />
+    if (type.includes("zip") || type.includes("archive")) return <Archive className="h-4 w-4" />
     return <File className="h-4 w-4" />
   }
 
@@ -67,136 +211,6 @@ export function FileManager({
     return Number.parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i]
   }
 
-  const validateFile = (file: File): string | null => {
-    // Check file size
-    if (file.size > maxFileSize * 1024 * 1024) {
-      return `File size exceeds ${maxFileSize}MB limit`
-    }
-
-    // Check file type
-    const isAllowed = allowedTypes.some((type) => {
-      if (type.startsWith(".")) {
-        return file.name.toLowerCase().endsWith(type.toLowerCase())
-      }
-      if (type.includes("*")) {
-        const baseType = type.split("/")[0]
-        return file.type.startsWith(baseType)
-      }
-      return file.type === type
-    })
-
-    if (!isAllowed) {
-      return `File type not allowed. Allowed types: ${allowedTypes.join(", ")}`
-    }
-
-    return null
-  }
-
-  const handleFileUpload = async (acceptedFiles: File[]) => {
-    setIsUploading(true)
-
-    for (const file of acceptedFiles) {
-      const validationError = validateFile(file)
-      if (validationError) {
-        toast.error(validationError)
-        continue
-      }
-
-      const fileId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
-      const newFile: FileItem = {
-        id: fileId,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-        uploadedAt: new Date(),
-        status: "uploading",
-        progress: 0,
-      }
-
-      setFiles((prev) => [...prev, newFile])
-
-      try {
-        // Simulate upload progress
-        const progressInterval = setInterval(() => {
-          setFiles((prev) =>
-            prev.map((f) => (f.id === fileId ? { ...f, progress: Math.min((f.progress || 0) + 10, 90) } : f)),
-          )
-        }, 200)
-
-        let fileUrl: string
-        if (onFileUpload) {
-          fileUrl = await onFileUpload(file)
-        } else {
-          // Default: create object URL for preview
-          fileUrl = URL.createObjectURL(file)
-        }
-
-        clearInterval(progressInterval)
-
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === fileId
-              ? {
-                  ...f,
-                  status: "completed",
-                  progress: 100,
-                  url: fileUrl,
-                }
-              : f,
-          ),
-        )
-
-        toast.success(`${file.name} uploaded successfully`)
-      } catch (error) {
-        setFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, status: "error", progress: 0 } : f)))
-        toast.error(`Failed to upload ${file.name}`)
-        console.error("Upload error:", error)
-      }
-    }
-
-    setIsUploading(false)
-  }
-
-  const handleFileDelete = async (fileId: string) => {
-    try {
-      if (onFileDelete) {
-        await onFileDelete(fileId)
-      }
-
-      setFiles((prev) => prev.filter((f) => f.id !== fileId))
-      toast.success("File deleted successfully")
-    } catch (error) {
-      toast.error("Failed to delete file")
-      console.error("Delete error:", error)
-    }
-  }
-
-  const handleFileDownload = (file: FileItem) => {
-    if (!file.url) {
-      toast.error("File URL not available")
-      return
-    }
-
-    try {
-      const link = document.createElement("a")
-      link.href = file.url
-      link.download = file.name
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      toast.success(`Downloading ${file.name}`)
-    } catch (error) {
-      toast.error("Failed to download file")
-      console.error("Download error:", error)
-    }
-  }
-
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop: handleFileUpload,
-    disabled: isUploading,
-    multiple: true,
-  })
-
   return (
     <div className="space-y-6">
       {/* Upload Area */}
@@ -204,32 +218,47 @@ export function FileManager({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Upload className="h-5 w-5" />
-            File Upload
+            File Manager
           </CardTitle>
-          <CardDescription>Drag and drop files here or click to browse. Max size: {maxFileSize}MB</CardDescription>
+          <CardDescription>Upload and manage your files. Drag and drop files or click to browse.</CardDescription>
         </CardHeader>
         <CardContent>
           <div
             {...getRootProps()}
-            className={`
-              border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors
-              ${isDragActive ? "border-primary bg-primary/5" : "border-muted-foreground/25"}
-              ${isUploading ? "opacity-50 cursor-not-allowed" : "hover:border-primary hover:bg-primary/5"}
-            `}
+            className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors ${
+              isDragActive ? "border-primary bg-primary/5" : "border-muted-foreground/25 hover:border-primary/50"
+            }`}
           >
             <input {...getInputProps()} />
-            <FolderOpen className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
+            <Upload className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
             {isDragActive ? (
-              <p className="text-lg font-medium">Drop files here...</p>
+              <p className="text-lg font-medium">Drop the files here...</p>
             ) : (
               <div>
-                <p className="text-lg font-medium mb-2">
-                  {isUploading ? "Uploading..." : "Choose files or drag them here"}
-                </p>
-                <p className="text-sm text-muted-foreground">Supported formats: {allowedTypes.join(", ")}</p>
+                <p className="text-lg font-medium mb-2">Drag & drop files here, or click to select</p>
+                <p className="text-sm text-muted-foreground">Maximum file size: {maxFileSize / 1024 / 1024}MB</p>
               </div>
             )}
           </div>
+
+          {showGoogleDriveIntegration && (
+            <div className="mt-4">
+              <Separator className="my-4" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="font-medium">Google Drive Integration</h4>
+                  <p className="text-sm text-muted-foreground">Connect to upload files directly to Google Drive</p>
+                </div>
+                <Button
+                  onClick={connectGoogleDrive}
+                  variant={googleDriveConnected ? "secondary" : "default"}
+                  disabled={googleDriveConnected}
+                >
+                  {googleDriveConnected ? "Connected" : "Connect Google Drive"}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -237,74 +266,50 @@ export function FileManager({
       {files.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <File className="h-5 w-5" />
-              Uploaded Files ({files.length})
-            </CardTitle>
+            <CardTitle>Uploaded Files ({files.length})</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {files.map((file, index) => (
-                <div key={file.id}>
-                  <div className="flex items-center justify-between p-4 rounded-lg border">
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      {getFileIcon(file.type)}
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium truncate">{file.name}</p>
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <span>{formatFileSize(file.size)}</span>
-                          <span>•</span>
-                          <span>{file.uploadedAt.toLocaleDateString()}</span>
-                          <Badge
-                            variant={
-                              file.status === "completed"
-                                ? "default"
-                                : file.status === "error"
-                                  ? "destructive"
-                                  : "secondary"
-                            }
-                          >
-                            {file.status}
-                          </Badge>
-                        </div>
-                        {file.status === "uploading" && file.progress !== undefined && (
-                          <Progress value={file.progress} className="mt-2 h-2" />
-                        )}
+            <div className="space-y-3">
+              {files.map((file) => (
+                <div key={file.id} className="flex items-center justify-between p-3 border rounded-lg">
+                  <div className="flex items-center gap-3 flex-1">
+                    {getFileIcon(file.type)}
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium truncate">{file.name}</p>
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <span>{formatFileSize(file.size)}</span>
+                        <Badge
+                          variant={
+                            file.status === "completed"
+                              ? "default"
+                              : file.status === "error"
+                                ? "destructive"
+                                : "secondary"
+                          }
+                        >
+                          {file.status}
+                        </Badge>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 ml-4">
-                      {file.status === "completed" && file.url && (
-                        <>
-                          <Button variant="ghost" size="sm" onClick={() => window.open(file.url, "_blank")}>
-                            <Eye className="h-4 w-4" />
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => handleFileDownload(file)}>
-                            <Download className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              navigator.clipboard.writeText(file.url || "")
-                              toast.success("File URL copied to clipboard")
-                            }}
-                          >
-                            <Share2 className="h-4 w-4" />
-                          </Button>
-                        </>
+                      {file.status === "uploading" && file.uploadProgress !== undefined && (
+                        <Progress value={file.uploadProgress} className="mt-2 h-2" />
                       )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleFileDelete(file.id)}
-                        className="text-destructive hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
                     </div>
                   </div>
-                  {index < files.length - 1 && <Separator className="mt-4" />}
+                  <div className="flex items-center gap-2">
+                    {file.status === "completed" && file.url && (
+                      <Button size="sm" variant="outline" onClick={() => handleDownload(file)}>
+                        <Download className="h-4 w-4" />
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleDelete(file.id)}
+                      disabled={file.status === "uploading"}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>

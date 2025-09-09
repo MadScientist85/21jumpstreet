@@ -1,78 +1,76 @@
-import { NextResponse } from "next/server"
+import { type NextRequest, NextResponse } from "next/server"
 import { dbOperations } from "@/lib/supabase"
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    // Try to get tasks from database first
-    const { data: dbTasks, error } = await dbOperations.getTasks()
+    const { searchParams } = new URL(request.url)
+    const agentId = searchParams.get("agentId")
+
+    const { data: tasks, error } = await dbOperations.getTasks()
 
     if (error) {
-      console.warn("Database error, using fallback tasks:", error)
+      console.error("Tasks query error:", error)
     }
 
-    // Always return success with data (fallback if needed)
+    // Filter by agent if specified
+    const filteredTasks = agentId ? (tasks || []).filter((task) => task.agent_id === agentId) : tasks || []
+
     return NextResponse.json({
       success: true,
-      data: dbTasks || [],
-      source: error ? "fallback" : "database",
+      data: filteredTasks,
     })
   } catch (error) {
-    console.error("Tasks API error:", error)
-
-    // Always return fallback tasks
-    return NextResponse.json({
-      success: true,
-      data: [],
-      source: "fallback",
-      error: error instanceof Error ? error.message : "Unknown error",
-    })
-  }
-}
-
-export async function POST(request: Request) {
-  try {
-    const body = await request.json()
-
-    // Validate required fields
-    if (!body.title || !body.description) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Missing required fields: title, description",
-        },
-        { status: 400 },
-      )
-    }
-
-    // Try to create task in database
-    const { data: task, error } = await dbOperations.createTask({
-      title: body.title,
-      description: body.description,
-      status: body.status || "pending",
-      priority: body.priority || "medium",
-      agent_id: body.agent_id,
-    })
-
-    if (error) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: error.message || "Failed to create task",
-        },
-        { status: 500 },
-      )
-    }
-
-    return NextResponse.json({
-      success: true,
-      data: task,
-    })
-  } catch (error) {
-    console.error("POST /api/tasks error:", error)
+    console.error("Get tasks API error:", error)
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
+        error: error instanceof Error ? error.message : "Failed to fetch tasks",
+      },
+      { status: 500 },
+    )
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const taskData = await request.json()
+
+    // Validate required fields
+    const requiredFields = ["agent_id", "title", "description"]
+    for (const field of requiredFields) {
+      if (!taskData[field]) {
+        return NextResponse.json({ success: false, error: `Missing required field: ${field}` }, { status: 400 })
+      }
+    }
+
+    // Set default values
+    const task = {
+      ...taskData,
+      status: taskData.status || "pending",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }
+
+    const { data: createdTask, error } = await dbOperations.createTask(task)
+
+    if (error) {
+      console.error("Create task error:", error)
+      return NextResponse.json({ success: false, error: "Failed to create task" }, { status: 500 })
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: createdTask,
+      },
+      { status: 201 },
+    )
+  } catch (error) {
+    console.error("Create task API error:", error)
+    return NextResponse.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : "Failed to create task",
       },
       { status: 500 },
     )

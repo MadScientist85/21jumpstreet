@@ -1,169 +1,265 @@
 import { createClient } from "@supabase/supabase-js"
-import { defaultAgents, type AgentConfig } from "./agents.config"
 
-// Environment validation
-export const isSupabaseConfigured = (): boolean => {
-  return !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error("Missing Supabase environment variables")
 }
 
-// Initialize Supabase client with fallback
-export const supabase = isSupabaseConfigured()
-  ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
+export const supabase = createClient(supabaseUrl, supabaseAnonKey)
+
+// Server-side client with service role key
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+
+export const supabaseAdmin = supabaseServiceKey
+  ? createClient(supabaseUrl, supabaseServiceKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    })
   : null
 
-// Fallback data when Supabase is not available
-export const fallbackAgents: AgentConfig[] = defaultAgents
-
-export const fallbackTasks = [
-  {
-    id: "1",
-    title: "Credit Report Analysis",
-    description: "Analyze credit report for improvement opportunities",
-    status: "completed",
-    priority: "high",
-    agent_id: "credit-repair-expert",
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: "2",
-    title: "Surplus Funds Research",
-    description: "Research potential surplus funds in target counties",
-    status: "pending",
-    priority: "medium",
-    agent_id: "surplus-funds-specialist",
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: "3",
-    title: "Government Contract Proposal",
-    description: "Draft proposal for federal IT services contract",
-    status: "in_progress",
-    priority: "high",
-    agent_id: "government-contracts-specialist",
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  },
-]
-
-// Database operations with fallbacks
-export const dbOperations = {
-  async getAgents() {
-    if (!supabase) {
-      return { data: fallbackAgents, error: null }
-    }
-
-    try {
-      const { data, error } = await supabase.from("agents").select("*").order("created_at", { ascending: false })
-
-      return { data: data || fallbackAgents, error }
-    } catch (error) {
-      console.error("Supabase agents query error:", error)
-      return { data: fallbackAgents, error }
-    }
-  },
-
-  async getAgentById(id: string) {
-    if (!supabase) {
-      return { data: fallbackAgents.find((a) => a.id === id) || null, error: null }
-    }
-
-    try {
-      const { data, error } = await supabase.from("agents").select("*").eq("id", id).single()
-
-      return {
-        data: data || fallbackAgents.find((a) => a.id === id) || null,
-        error,
-      }
-    } catch (error) {
-      console.error("Supabase agent query error:", error)
-      return { data: fallbackAgents.find((a) => a.id === id) || null, error }
-    }
-  },
-
-  async getTasks() {
-    if (!supabase) {
-      return { data: fallbackTasks, error: null }
-    }
-
-    try {
-      const { data, error } = await supabase.from("tasks").select("*").order("created_at", { ascending: false })
-
-      return { data: data || fallbackTasks, error }
-    } catch (error) {
-      console.error("Supabase tasks query error:", error)
-      return { data: fallbackTasks, error }
-    }
-  },
-
-  async createTask(task: any) {
-    if (!supabase) {
-      return { data: null, error: new Error("Database not configured") }
-    }
-
-    try {
-      const { data, error } = await supabase.from("tasks").insert(task).select().single()
-
-      return { data, error }
-    } catch (error) {
-      console.error("Supabase create task error:", error)
-      return { data: null, error }
-    }
-  },
-
-  async updateTask(id: string, updates: any) {
-    if (!supabase) {
-      return { data: null, error: new Error("Database not configured") }
-    }
-
-    try {
-      const { data, error } = await supabase.from("tasks").update(updates).eq("id", id).select().single()
-
-      return { data, error }
-    } catch (error) {
-      console.error("Supabase update task error:", error)
-      return { data: null, error }
-    }
-  },
-
-  async getAnalytics() {
-    // Return mock analytics data since we don't have a real analytics table yet
-    return {
-      data: {
-        totalChats: 45,
-        successRate: 95.5,
-        avgResponseTime: 1.2,
-        topAgents: [
-          { id: "credit-repair-expert", name: "Credit Repair Expert", usage: 25 },
-          { id: "surplus-funds-specialist", name: "Surplus Funds Specialist", usage: 18 },
-          { id: "manifesting-specialist", name: "Manifesting Specialist", usage: 15 },
-        ],
-      },
-      error: null,
-    }
-  },
+// Database types
+export interface Agent {
+  id: string
+  name: string
+  description: string
+  category: string
+  model: string
+  version: string
+  active: boolean
+  system_prompt: string
+  functions: string[]
+  tools: any[]
+  examples: string[]
+  created_at: string
+  updated_at: string
 }
 
-// Connection test
-export async function testSupabaseConnection(): Promise<{ success: boolean; error?: string }> {
-  if (!supabase) {
-    return { success: false, error: "Supabase not configured" }
-  }
+export interface Task {
+  id: string
+  agent_id: string
+  title: string
+  description: string
+  status: "pending" | "in_progress" | "completed" | "failed"
+  input_data: any
+  output_data: any
+  created_at: string
+  updated_at: string
+  completed_at?: string
+}
 
+export interface Conversation {
+  id: string
+  agent_id: string
+  title: string
+  messages: any[]
+  status: "active" | "archived"
+  created_at: string
+  updated_at: string
+}
+
+export interface ActivityLog {
+  id: string
+  type: "conversation" | "task" | "agent" | "system"
+  title: string
+  description: string
+  metadata: any
+  created_at: string
+}
+
+// Utility functions
+export async function getAgents(): Promise<Agent[]> {
   try {
-    const { error } = await supabase.from("agents").select("count", { count: "exact", head: true })
+    const { data, error } = await supabase
+      .from("agents")
+      .select("*")
+      .eq("active", true)
+      .order("created_at", { ascending: false })
 
     if (error) {
-      return { success: false, error: error.message }
+      console.error("Error fetching agents:", error)
+      return []
     }
 
-    return { success: true }
+    return data || []
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Connection test failed",
+    console.error("Error in getAgents:", error)
+    return []
+  }
+}
+
+export async function getAgent(id: string): Promise<Agent | null> {
+  try {
+    const { data, error } = await supabase.from("agents").select("*").eq("id", id).single()
+
+    if (error) {
+      console.error("Error fetching agent:", error)
+      return null
     }
+
+    return data
+  } catch (error) {
+    console.error("Error in getAgent:", error)
+    return null
+  }
+}
+
+export async function createTask(task: Omit<Task, "id" | "created_at" | "updated_at">): Promise<Task | null> {
+  try {
+    const { data, error } = await supabase.from("tasks").insert(task).select().single()
+
+    if (error) {
+      console.error("Error creating task:", error)
+      return null
+    }
+
+    return data
+  } catch (error) {
+    console.error("Error in createTask:", error)
+    return null
+  }
+}
+
+export async function updateTask(id: string, updates: Partial<Task>): Promise<Task | null> {
+  try {
+    const { data, error } = await supabase
+      .from("tasks")
+      .update({ ...updates, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select()
+      .single()
+
+    if (error) {
+      console.error("Error updating task:", error)
+      return null
+    }
+
+    return data
+  } catch (error) {
+    console.error("Error in updateTask:", error)
+    return null
+  }
+}
+
+export async function getTasks(agentId?: string): Promise<Task[]> {
+  try {
+    let query = supabase.from("tasks").select("*").order("created_at", { ascending: false })
+
+    if (agentId) {
+      query = query.eq("agent_id", agentId)
+    }
+
+    const { data, error } = await query
+
+    if (error) {
+      console.error("Error fetching tasks:", error)
+      return []
+    }
+
+    return data || []
+  } catch (error) {
+    console.error("Error in getTasks:", error)
+    return []
+  }
+}
+
+export async function createConversation(
+  conversation: Omit<Conversation, "id" | "created_at" | "updated_at">,
+): Promise<Conversation | null> {
+  try {
+    const { data, error } = await supabase.from("conversations").insert(conversation).select().single()
+
+    if (error) {
+      console.error("Error creating conversation:", error)
+      return null
+    }
+
+    return data
+  } catch (error) {
+    console.error("Error in createConversation:", error)
+    return null
+  }
+}
+
+export async function updateConversation(id: string, updates: Partial<Conversation>): Promise<Conversation | null> {
+  try {
+    const { data, error } = await supabase
+      .from("conversations")
+      .update({ ...updates, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select()
+      .single()
+
+    if (error) {
+      console.error("Error updating conversation:", error)
+      return null
+    }
+
+    return data
+  } catch (error) {
+    console.error("Error in updateConversation:", error)
+    return null
+  }
+}
+
+export async function getConversations(agentId?: string): Promise<Conversation[]> {
+  try {
+    let query = supabase.from("conversations").select("*").order("updated_at", { ascending: false })
+
+    if (agentId) {
+      query = query.eq("agent_id", agentId)
+    }
+
+    const { data, error } = await query
+
+    if (error) {
+      console.error("Error fetching conversations:", error)
+      return []
+    }
+
+    return data || []
+  } catch (error) {
+    console.error("Error in getConversations:", error)
+    return []
+  }
+}
+
+export async function logActivity(activity: Omit<ActivityLog, "id" | "created_at">): Promise<ActivityLog | null> {
+  try {
+    const { data, error } = await supabase.from("activity_logs").insert(activity).select().single()
+
+    if (error) {
+      console.error("Error logging activity:", error)
+      return null
+    }
+
+    return data
+  } catch (error) {
+    console.error("Error in logActivity:", error)
+    return null
+  }
+}
+
+export async function getRecentActivity(limit = 10): Promise<ActivityLog[]> {
+  try {
+    const { data, error } = await supabase
+      .from("activity_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(limit)
+
+    if (error) {
+      console.error("Error fetching activity:", error)
+      return []
+    }
+
+    return data || []
+  } catch (error) {
+    console.error("Error in getRecentActivity:", error)
+    return []
   }
 }
 

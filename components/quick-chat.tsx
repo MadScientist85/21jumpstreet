@@ -2,16 +2,17 @@
 
 import type React from "react"
 
-import { useState } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { useState, useRef, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { toast } from "sonner"
+import { Send, Bot, User, Loader2 } from "lucide-react"
 import { useAgents } from "@/hooks/use-agents"
-import { MessageSquare, Send, Bot, User, Loader2 } from "lucide-react"
 
 interface Message {
   id: string
@@ -21,24 +22,44 @@ interface Message {
   agentId?: string
 }
 
-export function QuickChat() {
+interface QuickChatProps {
+  defaultAgentId?: string
+  className?: string
+}
+
+export default function QuickChat({ defaultAgentId, className }: QuickChatProps) {
   const { agents } = useAgents()
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState("")
-  const [selectedAgent, setSelectedAgent] = useState<string>("general")
   const [isLoading, setIsLoading] = useState(false)
+  const [selectedAgentId, setSelectedAgentId] = useState(defaultAgentId || "")
+  const scrollAreaRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
 
-  const safeAgents = Array.isArray(agents) ? agents : []
-  const activeAgents = safeAgents.filter((agent) => agent.active)
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId)
+
+  useEffect(() => {
+    if (agents.length > 0 && !selectedAgentId) {
+      setSelectedAgentId(agents[0].id)
+    }
+  }, [agents, selectedAgentId])
+
+  useEffect(() => {
+    // Scroll to bottom when new messages are added
+    if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
+    }
+  }, [messages])
 
   const handleSendMessage = async () => {
-    if (!input.trim()) return
+    if (!input.trim() || !selectedAgentId || isLoading) return
 
     const userMessage: Message = {
       id: Date.now().toString(),
       role: "user",
       content: input.trim(),
       timestamp: new Date(),
+      agentId: selectedAgentId,
     }
 
     setMessages((prev) => [...prev, userMessage])
@@ -52,14 +73,17 @@ export function QuickChat() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          message: userMessage.content,
-          agentId: selectedAgent || undefined,
-          history: messages.map((msg) => ({
+          agentId: selectedAgentId,
+          messages: [...messages, userMessage].map((msg) => ({
             role: msg.role,
             content: msg.content,
           })),
         }),
       })
+
+      if (!response.ok) {
+        throw new Error("Failed to get response")
+      }
 
       const data = await response.json()
 
@@ -67,36 +91,31 @@ export function QuickChat() {
         const assistantMessage: Message = {
           id: (Date.now() + 1).toString(),
           role: "assistant",
-          content: data.data.message,
+          content: data.data.content,
           timestamp: new Date(),
-          agentId: data.data.agent?.id,
+          agentId: selectedAgentId,
         }
 
         setMessages((prev) => [...prev, assistantMessage])
       } else {
-        // Handle error
-        const errorMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          role: "assistant",
-          content:
-            data.fallback || "I apologize, but I'm currently unable to process your request. Please try again later.",
-          timestamp: new Date(),
-        }
-
-        setMessages((prev) => [...prev, errorMessage])
+        throw new Error(data.error || "Failed to get response")
       }
     } catch (error) {
       console.error("Chat error:", error)
+      toast.error(error instanceof Error ? error.message : "Failed to send message")
+
+      // Add error message
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content: "I'm sorry, there was an error processing your message. Please try again.",
+        content: "Sorry, I encountered an error. Please try again.",
         timestamp: new Date(),
+        agentId: selectedAgentId,
       }
-
       setMessages((prev) => [...prev, errorMessage])
     } finally {
       setIsLoading(false)
+      inputRef.current?.focus()
     }
   }
 
@@ -107,121 +126,133 @@ export function QuickChat() {
     }
   }
 
-  const getAgentName = (agentId?: string) => {
-    if (!agentId) return "General Assistant"
-    const agent = safeAgents.find((a) => a.id === agentId)
-    return agent?.name || "Unknown Agent"
-  }
-
   const clearChat = () => {
     setMessages([])
+    inputRef.current?.focus()
+  }
+
+  const getCategoryIcon = (category: string) => {
+    switch (category) {
+      case "personal-development":
+        return "🌟"
+      case "coaching":
+        return "🎯"
+      case "surplus-funds":
+        return "💰"
+      case "credit-repair":
+        return "📊"
+      case "debt-collection":
+        return "📋"
+      case "government-contracts":
+        return "🏛️"
+      default:
+        return "🤖"
+    }
   }
 
   return (
-    <Card className="h-[600px] flex flex-col">
+    <Card className={className}>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <MessageSquare className="h-5 w-5" />
-              Quick Chat
-            </CardTitle>
-            <CardDescription>Chat with your AI agents instantly</CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <Select value={selectedAgent} onValueChange={setSelectedAgent}>
-              <SelectTrigger className="w-[200px]">
-                <SelectValue placeholder="Select Agent" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="general">General Assistant</SelectItem>
-                {activeAgents.map((agent) => (
+          <CardTitle className="flex items-center gap-2">
+            <Bot className="h-5 w-5" />
+            Quick Chat
+          </CardTitle>
+          {messages.length > 0 && (
+            <Button variant="outline" size="sm" onClick={clearChat}>
+              Clear
+            </Button>
+          )}
+        </div>
+
+        {/* Agent Selection */}
+        <div className="space-y-2">
+          <Select value={selectedAgentId} onValueChange={setSelectedAgentId}>
+            <SelectTrigger>
+              <SelectValue placeholder="Select an agent" />
+            </SelectTrigger>
+            <SelectContent>
+              {agents
+                .filter((agent) => agent.active)
+                .map((agent) => (
                   <SelectItem key={agent.id} value={agent.id}>
-                    {agent.name}
+                    <div className="flex items-center gap-2">
+                      <span>{getCategoryIcon(agent.category)}</span>
+                      <span>{agent.name}</span>
+                    </div>
                   </SelectItem>
                 ))}
-              </SelectContent>
-            </Select>
-            {messages.length > 0 && (
-              <Button variant="outline" size="sm" onClick={clearChat}>
-                Clear
-              </Button>
-            )}
-          </div>
+            </SelectContent>
+          </Select>
+
+          {selectedAgent && (
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="text-xs">
+                {selectedAgent.category.replace("-", " ")}
+              </Badge>
+              <Badge variant="secondary" className="text-xs">
+                v{selectedAgent.version}
+              </Badge>
+            </div>
+          )}
         </div>
       </CardHeader>
 
-      <CardContent className="flex-1 flex flex-col p-0">
+      <CardContent className="space-y-4">
         {/* Messages */}
-        <ScrollArea className="flex-1 px-4">
-          <div className="space-y-4 py-4">
+        <ScrollArea className="h-[400px] w-full" ref={scrollAreaRef}>
+          <div className="space-y-4 pr-4">
             {messages.length === 0 ? (
-              <div className="text-center py-8">
-                <Bot className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-                <p className="text-muted-foreground">Start a conversation with your AI agents</p>
-                <p className="text-sm text-muted-foreground mt-2">
-                  {selectedAgent
-                    ? `Selected: ${getAgentName(selectedAgent)}`
-                    : "Select an agent or use the general assistant"}
-                </p>
+              <div className="text-center text-muted-foreground py-8">
+                <Bot className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>Start a conversation with {selectedAgent?.name || "an agent"}</p>
+                <p className="text-sm mt-2">{selectedAgent?.description || "Select an agent to begin chatting"}</p>
               </div>
             ) : (
               messages.map((message) => (
                 <div
                   key={message.id}
-                  className={`flex items-start gap-3 ${message.role === "user" ? "flex-row-reverse" : ""}`}
+                  className={`flex gap-3 ${message.role === "user" ? "justify-end" : "justify-start"}`}
                 >
-                  <Avatar className="h-8 w-8">
-                    <AvatarFallback>
-                      {message.role === "user" ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className={`flex-1 space-y-1 ${message.role === "user" ? "text-right" : ""}`}>
-                    <div className="flex items-center gap-2">
-                      {message.role === "user" ? (
-                        <span className="text-sm font-medium">You</span>
-                      ) : (
-                        <>
-                          <span className="text-sm font-medium">{getAgentName(message.agentId)}</span>
-                          {message.agentId && (
-                            <Badge variant="outline" className="text-xs">
-                              Agent
-                            </Badge>
-                          )}
-                        </>
-                      )}
-                      <span className="text-xs text-muted-foreground">{message.timestamp.toLocaleTimeString()}</span>
-                    </div>
-                    <div
-                      className={`p-3 rounded-lg max-w-[80%] ${
-                        message.role === "user" ? "bg-primary text-primary-foreground ml-auto" : "bg-muted"
-                      }`}
-                    >
-                      <p className="text-sm whitespace-pre-wrap">{message.content}</p>
-                    </div>
+                  {message.role === "assistant" && (
+                    <Avatar className="h-8 w-8">
+                      <AvatarFallback className="text-sm">
+                        {selectedAgent ? getCategoryIcon(selectedAgent.category) : "🤖"}
+                      </AvatarFallback>
+                    </Avatar>
+                  )}
+
+                  <div
+                    className={`max-w-[80%] rounded-lg px-3 py-2 ${
+                      message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted"
+                    }`}
+                  >
+                    <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                    <p className="text-xs opacity-70 mt-1">{message.timestamp.toLocaleTimeString()}</p>
                   </div>
+
+                  {message.role === "user" && (
+                    <Avatar className="h-8 w-8">
+                      <AvatarFallback className="text-sm">
+                        <User className="h-4 w-4" />
+                      </AvatarFallback>
+                    </Avatar>
+                  )}
                 </div>
               ))
             )}
+
             {isLoading && (
-              <div className="flex items-start gap-3">
+              <div className="flex gap-3 justify-start">
                 <Avatar className="h-8 w-8">
-                  <AvatarFallback>
-                    <Bot className="h-4 w-4" />
+                  <AvatarFallback className="text-sm">
+                    {selectedAgent ? getCategoryIcon(selectedAgent.category) : "🤖"}
                   </AvatarFallback>
                 </Avatar>
-                <div className="flex-1 space-y-1">
+                <div className="bg-muted rounded-lg px-3 py-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">{getAgentName(selectedAgent)}</span>
-                    <Badge variant="outline" className="text-xs">
-                      Thinking...
-                    </Badge>
-                  </div>
-                  <div className="bg-muted p-3 rounded-lg max-w-[80%]">
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span className="text-sm">Generating response...</span>
-                    </div>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span className="text-sm">Thinking...</span>
                   </div>
                 </div>
               </div>
@@ -230,20 +261,19 @@ export function QuickChat() {
         </ScrollArea>
 
         {/* Input */}
-        <div className="border-t p-4">
-          <div className="flex gap-2">
-            <Input
-              placeholder="Type your message..."
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyPress={handleKeyPress}
-              disabled={isLoading}
-              className="flex-1"
-            />
-            <Button onClick={handleSendMessage} disabled={!input.trim() || isLoading} size="icon">
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            </Button>
-          </div>
+        <div className="flex gap-2">
+          <Input
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyPress={handleKeyPress}
+            placeholder={`Message ${selectedAgent?.name || "agent"}...`}
+            disabled={isLoading || !selectedAgentId}
+            className="flex-1"
+          />
+          <Button onClick={handleSendMessage} disabled={!input.trim() || isLoading || !selectedAgentId} size="icon">
+            {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          </Button>
         </div>
       </CardContent>
     </Card>

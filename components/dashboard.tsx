@@ -6,30 +6,23 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
 import { useDashboardData } from "@/hooks/use-dashboard-data"
-import { Bot, CheckCircle, MessageSquare, TrendingUp, Users, Zap, RefreshCw, AlertCircle, Activity } from "lucide-react"
+import { Activity, Bot, CheckCircle, Clock, MessageSquare, TrendingUp, Zap, AlertCircle, RefreshCw } from "lucide-react"
+import Link from "next/link"
 
-export function Dashboard() {
-  const { stats, recentActivity, isLoading, error, refreshData } = useDashboardData()
+export default function Dashboard() {
+  const { data, loading, error, refreshData } = useDashboardData()
 
-  if (isLoading) {
+  if (loading) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-3xl font-bold">Dashboard</h1>
-          <Button disabled>
-            <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-            Loading...
-          </Button>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {[...Array(4)].map((_, i) => (
             <Card key={i} className="animate-pulse">
               <CardHeader className="pb-2">
                 <div className="h-4 bg-muted rounded w-3/4"></div>
               </CardHeader>
               <CardContent>
-                <div className="h-8 bg-muted rounded w-1/2 mb-2"></div>
-                <div className="h-3 bg-muted rounded w-full"></div>
+                <div className="h-8 bg-muted rounded w-1/2"></div>
               </CardContent>
             </Card>
           ))}
@@ -40,229 +33,243 @@ export function Dashboard() {
 
   if (error) {
     return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-3xl font-bold">Dashboard</h1>
-          <Button onClick={refreshData}>
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Retry
-          </Button>
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-center">
-              <AlertCircle className="h-12 w-12 mx-auto text-destructive mb-4" />
-              <h3 className="text-lg font-semibold mb-2">Unable to Load Dashboard</h3>
-              <p className="text-muted-foreground mb-4">{error}</p>
-              <Button onClick={refreshData}>Try Again</Button>
-            </div>
+      <div className="flex items-center justify-center min-h-[400px]">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-destructive">
+              <AlertCircle className="h-5 w-5" />
+              Error Loading Dashboard
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-muted-foreground mb-4">{error}</p>
+            <Button onClick={refreshData} className="w-full">
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Retry
+            </Button>
           </CardContent>
         </Card>
       </div>
     )
   }
 
-  const getActivityIcon = (type: string) => {
-    switch (type) {
-      case "agent_created":
-        return <Bot className="h-4 w-4" />
-      case "task_completed":
-        return <CheckCircle className="h-4 w-4" />
-      case "chat_started":
-        return <MessageSquare className="h-4 w-4" />
-      case "system_update":
-        return <Zap className="h-4 w-4" />
-      default:
-        return <Activity className="h-4 w-4" />
-    }
-  }
+  if (!data) return null
 
-  const getActivityColor = (status: string) => {
-    switch (status) {
-      case "success":
-        return "text-green-600 bg-green-100 dark:bg-green-900 dark:text-green-300"
-      case "warning":
-        return "text-yellow-600 bg-yellow-100 dark:bg-yellow-900 dark:text-yellow-300"
-      case "error":
-        return "text-red-600 bg-red-100 dark:bg-red-900 dark:text-red-300"
-      case "info":
-        return "text-blue-600 bg-blue-100 dark:bg-blue-900 dark:text-blue-300"
-      default:
-        return "text-gray-600 bg-gray-100 dark:bg-gray-900 dark:text-gray-300"
-    }
-  }
-
-  const formatTimeAgo = (date: Date) => {
-    const now = new Date()
-    const diffInMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60))
-
-    if (diffInMinutes < 1) return "Just now"
-    if (diffInMinutes < 60) return `${diffInMinutes}m ago`
-
-    const diffInHours = Math.floor(diffInMinutes / 60)
-    if (diffInHours < 24) return `${diffInHours}h ago`
-
-    const diffInDays = Math.floor(diffInHours / 24)
-    return `${diffInDays}d ago`
-  }
+  const { stats, recentActivity, topAgents, systemHealth } = data
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Dashboard</h1>
-          <p className="text-muted-foreground">Welcome to LEGACORE™ Command Center</p>
+          <h1 className="text-3xl font-bold">LEGACORE™ Command Center</h1>
+          <p className="text-muted-foreground">Tactical AI Operations Dashboard</p>
         </div>
-        <Button onClick={refreshData}>
+        <Button onClick={refreshData} variant="outline" size="sm">
           <RefreshCw className="h-4 w-4 mr-2" />
           Refresh
         </Button>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Agents</CardTitle>
-            <Bot className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.totalAgents}</div>
-            <p className="text-xs text-muted-foreground">{stats.activeAgents} active</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Tasks</CardTitle>
-            <CheckCircle className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.totalTasks}</div>
-            <p className="text-xs text-muted-foreground">
-              {stats.completedTasks} completed, {stats.pendingTasks} pending
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Chat Sessions</CardTitle>
+            <CardTitle className="text-sm font-medium">Total Chats</CardTitle>
             <MessageSquare className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{stats.totalChats}</div>
-            <p className="text-xs text-muted-foreground">Active conversations</p>
+            <div className="text-2xl font-bold">{stats.totalChats.toLocaleString()}</div>
+            <p className="text-xs text-muted-foreground">+12% from last month</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Active Agents</CardTitle>
+            <Bot className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{stats.activeAgents}</div>
+            <p className="text-xs text-muted-foreground">All systems operational</p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Success Rate</CardTitle>
-            <TrendingUp className="h-4 w-4 text-muted-foreground" />
+            <CheckCircle className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{stats.successRate}%</div>
-            <Progress value={stats.successRate} className="mt-2" />
+            <p className="text-xs text-muted-foreground">+2.1% from last week</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Avg Response Time</CardTitle>
+            <Clock className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{stats.avgResponseTime}s</div>
+            <p className="text-xs text-muted-foreground">-0.3s improvement</p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent Activity */}
-        <Card className="lg:col-span-2">
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        {/* System Health */}
+        <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Activity className="h-5 w-5" />
-              Recent Activity
+              System Health
             </CardTitle>
-            <CardDescription>Latest system events and updates</CardDescription>
           </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              {recentActivity.length > 0 ? (
-                recentActivity.map((activity, index) => (
-                  <div key={activity.id}>
-                    <div className="flex items-start space-x-3">
-                      <div className={`p-2 rounded-full ${getActivityColor(activity.status)}`}>
-                        {getActivityIcon(activity.type)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <p className="text-sm font-medium">{activity.title}</p>
-                          <span className="text-xs text-muted-foreground">{formatTimeAgo(activity.timestamp)}</span>
-                        </div>
-                        <p className="text-sm text-muted-foreground">{activity.description}</p>
-                      </div>
-                    </div>
-                    {index < recentActivity.length - 1 && <Separator className="mt-4" />}
-                  </div>
-                ))
-              ) : (
-                <div className="text-center py-8">
-                  <Activity className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-                  <p className="text-muted-foreground">No recent activity</p>
+          <CardContent className="space-y-4">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm">AI Providers</span>
+                <div className="flex gap-1">
+                  {Object.entries(systemHealth.aiProviders).map(([provider, status]) => (
+                    <div
+                      key={provider}
+                      className={`w-3 h-3 rounded-full ${status ? "bg-green-500" : "bg-red-500"}`}
+                      title={`${provider}: ${status ? "Online" : "Offline"}`}
+                    />
+                  ))}
                 </div>
-              )}
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Database</span>
+                <Badge variant={systemHealth.database ? "default" : "destructive"}>
+                  {systemHealth.database ? "Connected" : "Disconnected"}
+                </Badge>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Google Integrations</span>
+                <Badge variant={systemHealth.googleIntegrations ? "default" : "secondary"}>
+                  {systemHealth.googleIntegrations ? "Connected" : "Not Configured"}
+                </Badge>
+              </div>
             </div>
           </CardContent>
         </Card>
 
-        {/* Quick Actions */}
+        {/* Top Agents */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <TrendingUp className="h-5 w-5" />
+              Top Performing Agents
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              {topAgents.map((agent, index) => (
+                <div key={agent.id} className="flex items-center gap-3">
+                  <div className="flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-medium">
+                    {index + 1}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate">{agent.name}</p>
+                    <div className="flex items-center gap-2">
+                      <Progress value={agent.usage} className="h-1 flex-1" />
+                      <span className="text-xs text-muted-foreground">{agent.usage}%</span>
+                    </div>
+                  </div>
+                  <Badge variant="outline" className="text-xs">
+                    {agent.successRate}%
+                  </Badge>
+                </div>
+              ))}
+            </div>
+            <Separator className="my-4" />
+            <Link href="/agents">
+              <Button variant="outline" size="sm" className="w-full bg-transparent">
+                View All Agents
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
+
+        {/* Recent Activity */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Zap className="h-5 w-5" />
-              Quick Actions
+              Recent Activity
             </CardTitle>
-            <CardDescription>Common tasks and shortcuts</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <Button className="w-full justify-start bg-transparent" variant="outline">
-              <Bot className="h-4 w-4 mr-2" />
-              Create New Agent
-            </Button>
-            <Button className="w-full justify-start bg-transparent" variant="outline">
-              <MessageSquare className="h-4 w-4 mr-2" />
-              Start Chat Session
-            </Button>
-            <Button className="w-full justify-start bg-transparent" variant="outline">
-              <CheckCircle className="h-4 w-4 mr-2" />
-              Create Task
-            </Button>
-            <Button className="w-full justify-start bg-transparent" variant="outline">
-              <Users className="h-4 w-4 mr-2" />
-              View Analytics
-            </Button>
-
-            <Separator />
-
-            <div className="space-y-2">
-              <h4 className="text-sm font-medium">System Status</h4>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">AI Providers</span>
-                <Badge variant="outline" className="text-green-600">
-                  Online
-                </Badge>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Database</span>
-                <Badge variant="outline" className="text-green-600">
-                  Connected
-                </Badge>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">API Status</span>
-                <Badge variant="outline" className="text-green-600">
-                  Healthy
-                </Badge>
-              </div>
+          <CardContent>
+            <div className="space-y-4">
+              {recentActivity.slice(0, 5).map((activity) => (
+                <div key={activity.id} className="flex items-start gap-3">
+                  <div
+                    className={`w-2 h-2 rounded-full mt-2 ${
+                      activity.status === "success"
+                        ? "bg-green-500"
+                        : activity.status === "error"
+                          ? "bg-red-500"
+                          : "bg-yellow-500"
+                    }`}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium">{activity.title}</p>
+                    <p className="text-xs text-muted-foreground line-clamp-2">{activity.description}</p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {new Date(activity.timestamp).toLocaleTimeString()}
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
+            <Separator className="my-4" />
+            <Link href="/activity">
+              <Button variant="outline" size="sm" className="w-full bg-transparent">
+                View All Activity
+              </Button>
+            </Link>
           </CardContent>
         </Card>
       </div>
+
+      {/* Quick Actions */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Quick Actions</CardTitle>
+          <CardDescription>Common tasks and operations</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+            <Link href="/chat">
+              <Button variant="outline" className="w-full justify-start bg-transparent">
+                <MessageSquare className="h-4 w-4 mr-2" />
+                Start New Chat
+              </Button>
+            </Link>
+            <Link href="/agents">
+              <Button variant="outline" className="w-full justify-start bg-transparent">
+                <Bot className="h-4 w-4 mr-2" />
+                Manage Agents
+              </Button>
+            </Link>
+            <Link href="/admin">
+              <Button variant="outline" className="w-full justify-start bg-transparent">
+                <Activity className="h-4 w-4 mr-2" />
+                System Admin
+              </Button>
+            </Link>
+            <Button variant="outline" className="w-full justify-start bg-transparent" onClick={refreshData}>
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Refresh Data
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   )
 }
