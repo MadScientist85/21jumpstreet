@@ -9,7 +9,7 @@ import { useDashboardData } from "@/hooks/use-dashboard-data"
 import { Activity, Bot, CheckCircle, Clock, MessageSquare, TrendingUp, Zap, AlertCircle, RefreshCw } from "lucide-react"
 import Link from "next/link"
 
-export default function Dashboard() {
+export function Dashboard() {
   const { data, loading, error, refreshData } = useDashboardData()
 
   if (loading) {
@@ -273,3 +273,6 @@ export default function Dashboard() {
     </div>
   )
 }
+
+// Named export
+export { Dashboard as default }

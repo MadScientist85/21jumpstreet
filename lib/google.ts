@@ -9,6 +9,18 @@ interface GoogleConfig {
   privateKey?: string
 }
 
+interface GoogleStatus {
+  oauth2Configured: boolean
+  serviceAccountConfigured: boolean
+  hasAnyAuth: boolean
+}
+
+interface ConnectionTestResult {
+  success: boolean
+  services: string[]
+  error?: string
+}
+
 class GoogleIntegration {
   private config: GoogleConfig
   private auth: any
@@ -319,6 +331,80 @@ class GoogleIntegration {
 
 // Export singleton instance
 export const googleIntegration = new GoogleIntegration()
+
+// Status checking functions
+export async function getGoogleStatus(): Promise<GoogleStatus> {
+  const oauth2Configured = !!(
+    process.env.GOOGLE_CLIENT_ID &&
+    process.env.GOOGLE_CLIENT_SECRET &&
+    process.env.GOOGLE_REDIRECT_URI
+  )
+
+  const serviceAccountConfigured = !!(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_PRIVATE_KEY)
+
+  return {
+    oauth2Configured,
+    serviceAccountConfigured,
+    hasAnyAuth: oauth2Configured || serviceAccountConfigured,
+  }
+}
+
+export async function testGoogleConnection(): Promise<ConnectionTestResult> {
+  try {
+    const status = await getGoogleStatus()
+    if (!status.hasAnyAuth) {
+      return {
+        success: false,
+        services: [],
+        error: "No Google authentication configured",
+      }
+    }
+
+    const services: string[] = []
+
+    // Test Drive connection
+    try {
+      const driveResult = await googleIntegration.connectDrive()
+      if (driveResult.success) {
+        services.push("Drive")
+      }
+    } catch (error) {
+      console.warn("Drive connection test failed:", error)
+    }
+
+    // Test Sheets connection
+    try {
+      const sheetsResult = await googleIntegration.connectSheets()
+      if (sheetsResult.success) {
+        services.push("Sheets")
+      }
+    } catch (error) {
+      console.warn("Sheets connection test failed:", error)
+    }
+
+    // Test Gmail connection
+    try {
+      const gmailResult = await googleIntegration.connectGmail()
+      if (gmailResult.success) {
+        services.push("Gmail")
+      }
+    } catch (error) {
+      console.warn("Gmail connection test failed:", error)
+    }
+
+    return {
+      success: services.length > 0,
+      services,
+      error: services.length === 0 ? "No services could be connected" : undefined,
+    }
+  } catch (error) {
+    return {
+      success: false,
+      services: [],
+      error: error instanceof Error ? error.message : "Unknown error",
+    }
+  }
+}
 
 // Export utility functions
 export async function connectDrive(accessToken?: string) {

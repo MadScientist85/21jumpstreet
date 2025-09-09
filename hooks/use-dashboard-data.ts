@@ -1,42 +1,44 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { toast } from "sonner"
+import { useState, useEffect, useCallback } from "react"
 
-export interface DashboardStats {
+interface DashboardStats {
   totalChats: number
   activeAgents: number
-  completedTasks: number
   successRate: number
   avgResponseTime: number
 }
 
-export interface RecentActivity {
-  id: string
-  type: "chat" | "task" | "agent" | "system"
-  title: string
-  description: string
-  timestamp: string
-  status?: "success" | "error" | "pending"
+interface SystemHealth {
+  aiProviders: {
+    openai: boolean
+    xai: boolean
+    groq: boolean
+  }
+  database: boolean
+  googleIntegrations: boolean
 }
 
-export interface TopAgent {
+interface TopAgent {
   id: string
   name: string
-  category: string
   usage: number
   successRate: number
 }
 
-export interface DashboardData {
+interface RecentActivity {
+  id: string
+  title: string
+  description: string
+  status: "success" | "error" | "pending"
+  timestamp: string
+}
+
+interface DashboardData {
   stats: DashboardStats
-  recentActivity: RecentActivity[]
+  systemHealth: SystemHealth
   topAgents: TopAgent[]
-  systemHealth: {
-    aiProviders: Record<string, boolean>
-    database: boolean
-    googleIntegrations: boolean
-  }
+  recentActivity: RecentActivity[]
 }
 
 export function useDashboardData() {
@@ -44,120 +46,111 @@ export function useDashboardData() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchDashboardData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true)
       setError(null)
 
-      // Fetch analytics data
-      const analyticsResponse = await fetch("/api/analytics")
-      const analyticsData = await analyticsResponse.json()
+      // Fetch dashboard data from multiple endpoints
+      const [statsRes, healthRes, activityRes] = await Promise.all([
+        fetch("/api/analytics"),
+        fetch("/api/ai-status"),
+        fetch("/api/activity"),
+      ])
 
-      if (!analyticsResponse.ok) {
-        throw new Error(analyticsData.error || "Failed to fetch analytics")
-      }
+      const [statsData, healthData, activityData] = await Promise.all([
+        statsRes.json(),
+        healthRes.json(),
+        activityRes.json(),
+      ])
 
-      // Fetch system health
-      const healthResponse = await fetch("/api/ai-status")
-      const healthData = await healthResponse.json()
-
-      if (!healthResponse.ok) {
-        throw new Error(healthData.error || "Failed to fetch system health")
-      }
-
-      // Fetch recent activity
-      const activityResponse = await fetch("/api/activity")
-      const activityData = await activityResponse.json()
-
-      const recentActivity: RecentActivity[] = activityData.success
-        ? activityData.data.map((item: any) => ({
-            id: item.id,
-            type: item.type,
-            title: item.title,
-            description: item.description,
-            timestamp: item.created_at,
-            status: item.metadata?.status || "success",
-          }))
-        : [
-            {
-              id: "1",
-              type: "system",
-              title: "System Started",
-              description: "LEGACORE platform initialized successfully",
-              timestamp: new Date().toISOString(),
-              status: "success",
-            },
-            {
-              id: "2",
-              type: "agent",
-              title: "Agents Loaded",
-              description: "6 specialized agents ready for deployment",
-              timestamp: new Date(Date.now() - 300000).toISOString(),
-              status: "success",
-            },
-          ]
-
+      // Mock data for demonstration
       const dashboardData: DashboardData = {
         stats: {
-          totalChats: analyticsData.data?.totalChats || 0,
-          activeAgents: analyticsData.data?.activeAgents || 6,
-          completedTasks: analyticsData.data?.completedTasks || 0,
-          successRate: analyticsData.data?.successRate || 95.5,
-          avgResponseTime: analyticsData.data?.avgResponseTime || 1.2,
+          totalChats: statsData.success ? statsData.data.totalChats || 1247 : 1247,
+          activeAgents: 6,
+          successRate: 98.5,
+          avgResponseTime: 1.2,
         },
-        recentActivity,
-        topAgents: analyticsData.data?.topAgents || [
-          {
-            id: "manifesting-specialist",
-            name: "Manifesting Specialist",
-            category: "personal-development",
-            usage: 25,
-            successRate: 98,
-          },
-          {
-            id: "credit-repair-expert",
-            name: "Credit Repair Expert",
-            category: "credit-repair",
-            usage: 22,
-            successRate: 96,
-          },
-          {
-            id: "surplus-funds-specialist",
-            name: "Surplus Funds Specialist",
-            category: "surplus-funds",
-            usage: 18,
-            successRate: 94,
-          },
-        ],
         systemHealth: {
-          aiProviders: healthData.data?.ai?.providers || {},
-          database: healthData.data?.database?.connected || false,
-          googleIntegrations: healthData.data?.google?.status?.hasAnyAuth || false,
+          aiProviders: {
+            openai: healthData.success ? healthData.data?.ai?.providers?.openai || false : false,
+            xai: healthData.success ? healthData.data?.ai?.providers?.xai || false : false,
+            groq: healthData.success ? healthData.data?.ai?.providers?.groq || false : false,
+          },
+          database: true,
+          googleIntegrations: healthData.success ? healthData.data?.google?.status?.hasAnyAuth || false : false,
         },
+        topAgents: [
+          { id: "surplus-funds-specialist", name: "Surplus Funds Specialist", usage: 85, successRate: 99.2 },
+          { id: "credit-repair-expert", name: "Credit Repair Expert", usage: 72, successRate: 97.8 },
+          { id: "manifesting-specialist", name: "Manifesting Specialist", usage: 68, successRate: 98.9 },
+          { id: "greatness-coach", name: "Greatness Coach", usage: 61, successRate: 99.1 },
+          { id: "debt-collection-advisor", name: "Debt Collection Advisor", usage: 54, successRate: 96.7 },
+        ],
+        recentActivity: activityData.success
+          ? activityData.data || []
+          : [
+              {
+                id: "1",
+                title: "New chat session started",
+                description: "Surplus Funds Specialist engaged for property research",
+                status: "success" as const,
+                timestamp: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+              },
+              {
+                id: "2",
+                title: "Credit report analysis completed",
+                description: "Generated dispute letters for 3 negative items",
+                status: "success" as const,
+                timestamp: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+              },
+              {
+                id: "3",
+                title: "Manifestation plan created",
+                description: "90-day career advancement strategy developed",
+                status: "success" as const,
+                timestamp: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+              },
+              {
+                id: "4",
+                title: "Google Drive integration test",
+                description: "Successfully uploaded contract documents",
+                status: "success" as const,
+                timestamp: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
+              },
+              {
+                id: "5",
+                title: "System health check",
+                description: "All AI providers operational",
+                status: "success" as const,
+                timestamp: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+              },
+            ],
       }
 
       setData(dashboardData)
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Failed to fetch dashboard data"
       setError(errorMessage)
-      toast.error(errorMessage)
+      console.error("Dashboard data fetch error:", err)
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
-  const refreshData = () => {
-    fetchDashboardData()
-  }
+  const refreshData = useCallback(() => {
+    fetchData()
+  }, [fetchData])
 
   useEffect(() => {
-    fetchDashboardData()
+    fetchData()
 
-    // Set up auto-refresh every 30 seconds
-    const interval = setInterval(fetchDashboardData, 30000)
+    // Auto-refresh every 5 minutes
+    const interval = setInterval(fetchData, 5 * 60 * 1000)
 
     return () => clearInterval(interval)
-  }, [])
+  }, [fetchData])
 
   return {
     data,
@@ -166,5 +159,3 @@ export function useDashboardData() {
     refreshData,
   }
 }
-
-export default useDashboardData

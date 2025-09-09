@@ -41,7 +41,7 @@ interface SystemStatus {
   }
 }
 
-export default function AIStatusMonitor() {
+export function AIStatusMonitor() {
   const [status, setStatus] = useState<SystemStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -315,3 +315,6 @@ export default function AIStatusMonitor() {
     </Card>
   )
 }
+
+// Named export
+export { AIStatusMonitor as default }

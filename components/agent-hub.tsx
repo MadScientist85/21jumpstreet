@@ -18,7 +18,7 @@ interface AgentHubProps {
   selectedAgentId?: string
 }
 
-export default function AgentHub({ onSelectAgent, selectedAgentId }: AgentHubProps) {
+export function AgentHub({ onSelectAgent, selectedAgentId }: AgentHubProps) {
   const { agents, loading, toggleAgentStatus } = useAgents()
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedCategory, setSelectedCategory] = useState("all")
@@ -268,3 +268,6 @@ function AgentCard({ agent, isSelected, onSelect, onToggleStatus }: AgentCardPro
     </Card>
   )
 }
+
+// Named export
+export { AgentHub as default }

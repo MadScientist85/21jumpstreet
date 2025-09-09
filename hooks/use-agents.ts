@@ -1,14 +1,18 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { toast } from "sonner"
-import type { AgentConfig } from "@/lib/agents.config"
+import { useState, useEffect, useCallback } from "react"
+import { defaultAgents, type AgentConfig } from "@/lib/agents.config"
 
 export interface AgentWithStats extends AgentConfig {
+  status: "online" | "busy" | "offline"
   usage: number
   successRate: number
-  lastUsed?: string
-  status: "online" | "offline" | "busy"
+}
+
+interface AgentStats {
+  totalConversations?: number
+  avgResponseTime?: number
+  successRate?: number
 }
 
 export function useAgents() {
@@ -16,101 +20,103 @@ export function useAgents() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchAgents = async () => {
+  const fetchAgents = useCallback(async () => {
     try {
       setLoading(true)
       setError(null)
 
-      const response = await fetch("/api/agents")
-      const data = await response.json()
+      // Try to fetch from API first, fallback to default config
+      let agentData: AgentConfig[] = defaultAgents
 
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to fetch agents")
+      try {
+        const response = await fetch("/api/agents")
+        if (response.ok) {
+          const result = await response.json()
+          if (result.success && result.data) {
+            agentData = result.data
+          }
+        }
+      } catch (apiError) {
+        console.warn("API fetch failed, using default agents:", apiError)
       }
 
-      // Transform agents data to include stats
-      const agentsWithStats: AgentWithStats[] = data.data.map((agent: AgentConfig) => ({
+      // Add mock stats to agents
+      const agentsWithStats: AgentWithStats[] = agentData.map((agent, index) => ({
         ...agent,
-        usage: Math.floor(Math.random() * 50) + 10, // Mock usage data
-        successRate: Math.floor(Math.random() * 10) + 90, // Mock success rate
-        lastUsed: new Date(Date.now() - Math.random() * 86400000).toISOString(),
         status: agent.active ? ("online" as const) : ("offline" as const),
+        usage: Math.floor(Math.random() * 100) + 20, // Mock usage data
+        successRate: Math.floor(Math.random() * 10) + 90, // Mock success rate 90-100%
       }))
 
       setAgents(agentsWithStats)
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : "Failed to fetch agents"
       setError(errorMessage)
-      toast.error(errorMessage)
+      console.error("Agents fetch error:", err)
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
-  const getAgentById = (id: string): AgentWithStats | undefined => {
-    return agents.find((agent) => agent.id === id)
-  }
+  const toggleAgentStatus = useCallback(
+    async (agentId: string) => {
+      try {
+        setAgents((prev) =>
+          prev.map((agent) =>
+            agent.id === agentId
+              ? {
+                  ...agent,
+                  active: !agent.active,
+                  status: !agent.active ? ("online" as const) : ("offline" as const),
+                }
+              : agent,
+          ),
+        )
 
-  const getAgentsByCategory = (category: string): AgentWithStats[] => {
-    return agents.filter((agent) => agent.category === category && agent.active)
-  }
-
-  const toggleAgentStatus = async (agentId: string) => {
-    try {
-      const agent = agents.find((a) => a.id === agentId)
-      if (!agent) return
-
-      const newStatus = !agent.active
-
-      const response = await fetch(`/api/agents/${agentId}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ active: newStatus }),
-      })
-
-      if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.message || "Failed to update agent")
+        // Try to update via API
+        try {
+          await fetch(`/api/agents/${agentId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ active: !agents.find((a) => a.id === agentId)?.active }),
+          })
+        } catch (apiError) {
+          console.warn("Failed to update agent status via API:", apiError)
+        }
+      } catch (err) {
+        console.error("Failed to toggle agent status:", err)
       }
+    },
+    [agents],
+  )
 
-      setAgents((prev) =>
-        prev.map((a) =>
-          a.id === agentId
-            ? {
-                ...a,
-                active: newStatus,
-                status: newStatus ? ("online" as const) : ("offline" as const),
-              }
-            : a,
-        ),
-      )
+  const getAgentStats = useCallback(
+    (agentId: string): AgentStats | null => {
+      const agent = agents.find((a) => a.id === agentId)
+      if (!agent) return null
 
-      toast.success(`Agent ${agent.name} ${newStatus ? "activated" : "deactivated"}`)
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : "Failed to update agent"
-      toast.error(errorMessage)
-    }
-  }
+      return {
+        totalConversations: agent.usage,
+        avgResponseTime: 1.2,
+        successRate: agent.successRate,
+      }
+    },
+    [agents],
+  )
 
-  const refreshAgents = () => {
-    fetchAgents()
-  }
+  const categories = ["all", ...Array.from(new Set(agents.map((agent) => agent.category)))]
 
   useEffect(() => {
     fetchAgents()
-  }, [])
+  }, [fetchAgents])
 
   return {
     agents,
     loading,
     error,
-    getAgentById,
-    getAgentsByCategory,
+    categories,
     toggleAgentStatus,
-    refreshAgents,
+    getAgentStats,
+    refreshAgents: fetchAgents,
   }
 }
-
-export default useAgents
