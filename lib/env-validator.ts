@@ -1,24 +1,21 @@
-/**
- * Environment Variable Validator for LEGACORE Platform
- * Validates API keys and configuration with strict syntax checking
- */
-
 export interface ProviderConfig {
   name: string
-  available: boolean
-  models: string[]
-  apiKey?: string
   enabled: boolean
+  hasValidKey: boolean
+  keySource: "vercel" | "primary" | "fallback" | "none"
+  model?: string
+  status: "active" | "fallback" | "disabled" | "error"
 }
 
 export interface ValidationResult {
-  isValid: boolean
   providers: {
     openai: ProviderConfig
     groq: ProviderConfig
     xai: ProviderConfig
     openrouter: ProviderConfig
   }
+  hasAnyProvider: boolean
+  recommendedProvider: string
   errors: string[]
   warnings: string[]
 }
@@ -26,253 +23,151 @@ export interface ValidationResult {
 // API Key validation patterns
 const API_KEY_PATTERNS = {
   openai: /^sk-(proj-)?[a-zA-Z0-9_-]{20,}$/,
-  groq: /^gsk_[a-zA-Z0-9]{32,}$/,
+  groq: /^gsk_[a-zA-Z0-9_-]{20,}$/,
   xai: /^xai-[a-zA-Z0-9_-]{20,}$/,
-  grok: /^grok_[a-zA-Z0-9_-]{20,}$|^xai-[a-zA-Z0-9_-]{20,}$/,
-  openrouter: /^sk-or-v1-[a-zA-Z0-9_-]{32,}$/,
-} as const
+  grok: /^(grok_|sk-)[a-zA-Z0-9_-]{20,}$/,
+  openrouter: /^sk-or-v1-[a-zA-Z0-9_-]{20,}$/,
+}
 
 // Model configurations per provider
 const PROVIDER_MODELS = {
-  openai: ["gpt-4", "gpt-4-turbo", "gpt-4o", "gpt-3.5-turbo"],
-  groq: ["llama-3.3-70b-versatile", "mixtral-8x7b-32768", "gemma2-9b-it"],
+  openai: ["gpt-4", "gpt-4-turbo", "gpt-3.5-turbo"],
+  groq: ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "mixtral-8x7b-32768"],
   xai: ["grok-beta", "grok-2", "grok-2-mini"],
-  openrouter: [
-    "openai/gpt-4o-mini",
-    "meta-llama/llama-3.3-70b-instruct",
-    "deepseek/deepseek-r1",
-    "anthropic/claude-3-haiku",
-    "google/gemini-flash-1.5",
-  ],
-} as const
+  openrouter: ["meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-r1", "reka/reka-flash-3", "openai/gpt-oss-120b"],
+}
 
-/**
- * Validates an API key against its expected pattern
- */
 function validateApiKey(key: string | undefined, provider: keyof typeof API_KEY_PATTERNS): boolean {
-  if (!key || typeof key !== "string") return false
-
-  const pattern = API_KEY_PATTERNS[provider]
-  return pattern.test(key.trim())
+  if (!key) return false
+  return API_KEY_PATTERNS[provider].test(key)
 }
 
-/**
- * Gets API key with fallback priority: Vercel > Fallback > Alternative
- */
-function getApiKeyWithFallback(
-  primary: string | undefined,
-  fallback: string | undefined,
-  alternative?: string | undefined,
-): string | undefined {
-  if (primary && primary.trim()) return primary.trim()
-  if (fallback && fallback.trim()) return fallback.trim()
-  if (alternative && alternative.trim()) return alternative.trim()
-  return undefined
-}
-
-/**
- * Validates OpenAI configuration with fallback chain
- */
-function validateOpenAI(): ProviderConfig {
-  const primaryKey = process.env.OPENAI_API_KEY
-  const fallbackKey = process.env.OPENAI_API_KEY_FALLBACK
-  const vercelKey = process.env.OPENAI_API_KEY_VERCEL
-
-  const apiKey = getApiKeyWithFallback(vercelKey, primaryKey, fallbackKey)
-  const isValid = validateApiKey(apiKey, "openai")
-
-  return {
-    name: "OpenAI",
-    available: isValid,
-    models: PROVIDER_MODELS.openai,
-    apiKey: isValid ? apiKey : undefined,
-    enabled: isValid,
+function getProviderConfig(
+  provider: "openai" | "groq" | "xai" | "openrouter",
+  vercelKey?: string,
+  primaryKey?: string,
+  fallbackKey?: string,
+  enabled = true,
+): ProviderConfig {
+  const config: ProviderConfig = {
+    name: provider.toUpperCase(),
+    enabled,
+    hasValidKey: false,
+    keySource: "none",
+    status: "disabled",
   }
-}
 
-/**
- * Validates Groq configuration with fallback chain
- */
-function validateGroq(): ProviderConfig {
-  const primaryKey = process.env.GROQ_API_KEY
-  const fallbackKey = process.env.GROQ_API_KEY_FALLBACK
-  const vercelKey = process.env.GROQ_API_KEY_VERCEL
-
-  const apiKey = getApiKeyWithFallback(vercelKey, primaryKey, fallbackKey)
-  const isValid = validateApiKey(apiKey, "groq")
-
-  return {
-    name: "Groq",
-    available: isValid,
-    models: PROVIDER_MODELS.groq,
-    apiKey: isValid ? apiKey : undefined,
-    enabled: isValid,
+  if (!enabled) {
+    return config
   }
-}
 
-/**
- * Validates xAI/Grok configuration with fallback chain
- */
-function validateXAI(): ProviderConfig {
-  const primaryKey = process.env.XAI_API_KEY
-  const fallbackKey = process.env.XAI_API_KEY_FALLBACK
-  const grokKey = process.env.GROK_API_KEY
-  const vercelKey = process.env.XAI_API_KEY_VERCEL
-  const enabled = process.env.XAI_ENABLED !== "false"
-
-  const apiKey = getApiKeyWithFallback(vercelKey, primaryKey, fallbackKey || grokKey)
-  const isValid = validateApiKey(apiKey, "xai") || validateApiKey(apiKey, "grok")
-
-  return {
-    name: "xAI (Grok)",
-    available: isValid && enabled,
-    models: PROVIDER_MODELS.xai,
-    apiKey: isValid ? apiKey : undefined,
-    enabled: enabled,
+  // Check keys in priority order: Vercel > Primary > Fallback
+  if (validateApiKey(vercelKey, provider === "xai" ? "grok" : provider)) {
+    config.hasValidKey = true
+    config.keySource = "vercel"
+    config.status = "active"
+    config.model = PROVIDER_MODELS[provider][0]
+  } else if (validateApiKey(primaryKey, provider === "xai" ? "grok" : provider)) {
+    config.hasValidKey = true
+    config.keySource = "primary"
+    config.status = "active"
+    config.model = PROVIDER_MODELS[provider][0]
+  } else if (validateApiKey(fallbackKey, provider === "xai" ? "grok" : provider)) {
+    config.hasValidKey = true
+    config.keySource = "fallback"
+    config.status = "fallback"
+    config.model = PROVIDER_MODELS[provider][0]
+  } else {
+    config.status = "error"
   }
+
+  return config
 }
 
-/**
- * Validates OpenRouter configuration
- */
-function validateOpenRouter(): ProviderConfig {
-  const primaryKey = process.env.OPENROUTER_API_KEY
-  const fallbackKey = process.env.OPENROUTER_API_KEY_FALLBACK
-  const vercelKey = process.env.OPENROUTER_API_KEY_VERCEL
-
-  const apiKey = getApiKeyWithFallback(vercelKey, primaryKey, fallbackKey)
-  const isValid = validateApiKey(apiKey, "openrouter")
-
-  return {
-    name: "OpenRouter",
-    available: isValid,
-    models: PROVIDER_MODELS.openrouter,
-    apiKey: isValid ? apiKey : undefined,
-    enabled: isValid,
-  }
-}
-
-/**
- * Validates all environment variables and returns comprehensive config
- */
 export function validateEnvironment(): ValidationResult {
   const errors: string[] = []
   const warnings: string[] = []
 
-  // Validate each provider
-  const openai = validateOpenAI()
-  const groq = validateGroq()
-  const xai = validateXAI()
-  const openrouter = validateOpenRouter()
+  // OpenAI Configuration
+  const openaiConfig = getProviderConfig(
+    "openai",
+    process.env.OPENAI_API_KEY_VERCEL,
+    process.env.OPENAI_API_KEY,
+    process.env.OPENAI_API_KEY_FALLBACK,
+  )
 
-  // Check for at least one working provider
-  const hasAnyProvider = openai.available || groq.available || xai.available || openrouter.available
+  // Groq Configuration
+  const groqConfig = getProviderConfig(
+    "groq",
+    process.env.GROQ_API_KEY_VERCEL,
+    process.env.GROQ_API_KEY,
+    process.env.GROQ_API_KEY_FALLBACK,
+  )
+
+  // xAI/Grok Configuration
+  const xaiEnabled = process.env.XAI_ENABLED !== "false"
+  const xaiConfig = getProviderConfig(
+    "xai",
+    process.env.XAI_API_KEY_VERCEL,
+    process.env.XAI_API_KEY || process.env.GROK_API_KEY,
+    process.env.XAI_API_KEY_FALLBACK || process.env.GROK_API_KEY,
+    xaiEnabled,
+  )
+
+  // OpenRouter Configuration
+  const openrouterConfig = getProviderConfig(
+    "openrouter",
+    process.env.OPENROUTER_API_KEY_VERCEL,
+    process.env.OPENROUTER_API_KEY,
+    process.env.OPENROUTER_API_KEY_FALLBACK,
+  )
+
+  const providers = {
+    openai: openaiConfig,
+    groq: groqConfig,
+    xai: xaiConfig,
+    openrouter: openrouterConfig,
+  }
+
+  const hasAnyProvider = Object.values(providers).some((p) => p.hasValidKey)
+
+  // Generate warnings for fallback usage
+  Object.entries(providers).forEach(([name, config]) => {
+    if (config.status === "fallback") {
+      warnings.push(`${config.name} using fallback API key`)
+    } else if (config.status === "error" && config.enabled) {
+      errors.push(`${config.name} has no valid API key`)
+    }
+  })
+
+  // Determine recommended provider
+  let recommendedProvider = "mock"
+  if (openaiConfig.hasValidKey) recommendedProvider = "openai"
+  else if (groqConfig.hasValidKey) recommendedProvider = "groq"
+  else if (xaiConfig.hasValidKey) recommendedProvider = "xai"
+  else if (openrouterConfig.hasValidKey) recommendedProvider = "openrouter"
 
   if (!hasAnyProvider) {
-    errors.push("No valid AI providers configured. Please set up at least one API key.")
-  }
-
-  // Generate warnings for missing providers
-  if (!openai.available) {
-    warnings.push("OpenAI API key not configured or invalid")
-  }
-  if (!groq.available) {
-    warnings.push("Groq API key not configured or invalid")
-  }
-  if (!xai.available) {
-    if (process.env.XAI_ENABLED === "false") {
-      warnings.push("xAI/Grok is disabled (XAI_ENABLED=false)")
-    } else {
-      warnings.push("xAI/Grok API key not configured or invalid")
-    }
-  }
-  if (!openrouter.available) {
-    warnings.push("OpenRouter API key not configured or invalid")
-  }
-
-  // Validate environment setup
-  if (process.env.NODE_ENV === "production" && !process.env.NEXT_PUBLIC_SUPABASE_URL) {
-    errors.push("Supabase configuration missing in production")
+    errors.push("No valid AI provider API keys found")
   }
 
   return {
-    isValid: errors.length === 0,
-    providers: {
-      openai,
-      groq,
-      xai,
-      openrouter,
-    },
+    providers,
+    hasAnyProvider,
+    recommendedProvider,
     errors,
     warnings,
   }
 }
 
-/**
- * Gets the best available provider based on priority
- */
-export function getBestProvider(): string | null {
+export function getActiveProvider(): string {
   const validation = validateEnvironment()
-
-  // Priority order: OpenAI > Groq > xAI > OpenRouter
-  if (validation.providers.openai.available) return "openai"
-  if (validation.providers.groq.available) return "groq"
-  if (validation.providers.xai.available) return "xai"
-  if (validation.providers.openrouter.available) return "openrouter"
-
-  return null
+  return validation.recommendedProvider
 }
 
-/**
- * Gets all available providers
- */
-export function getAvailableProviders(): string[] {
+export function getProviderStatus(provider: keyof ValidationResult["providers"]): ProviderConfig {
   const validation = validateEnvironment()
-  const available: string[] = []
-
-  if (validation.providers.openai.available) available.push("openai")
-  if (validation.providers.groq.available) available.push("groq")
-  if (validation.providers.xai.available) available.push("xai")
-  if (validation.providers.openrouter.available) available.push("openrouter")
-
-  return available
+  return validation.providers[provider]
 }
 
-/**
- * Checks if a specific provider is available
- */
-export function isProviderAvailable(provider: string): boolean {
-  const validation = validateEnvironment()
-  return validation.providers[provider as keyof typeof validation.providers]?.available || false
-}
-
-/**
- * Gets provider configuration
- */
-export function getProviderConfig(provider: string): ProviderConfig | null {
-  const validation = validateEnvironment()
-  return validation.providers[provider as keyof typeof validation.providers] || null
-}
-
-/**
- * Runtime environment validation - throws if critical issues found
- */
-export function validateRuntimeEnvironment(): void {
-  const validation = validateEnvironment()
-
-  if (!validation.isValid) {
-    const errorMessage = `Environment validation failed:\n${validation.errors.join("\n")}`
-    console.error(errorMessage)
-
-    if (process.env.NODE_ENV === "production") {
-      throw new Error(errorMessage)
-    }
-  }
-
-  if (validation.warnings.length > 0) {
-    console.warn("Environment warnings:", validation.warnings.join(", "))
-  }
-}
-
-// Export types for use in other modules
-export type { ProviderConfig, ValidationResult }
+export default validateEnvironment
