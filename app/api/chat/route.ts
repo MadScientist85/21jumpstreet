@@ -5,13 +5,13 @@ import { getAgentById } from "@/lib/agents.config"
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    const { message, agentId, history = [] } = body
+    const { messages, agentId } = body
 
-    if (!message) {
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return NextResponse.json(
         {
           success: false,
-          error: "Message is required",
+          error: "Messages array is required",
         },
         { status: 400 },
       )
@@ -22,13 +22,12 @@ export async function POST(request: Request) {
     const systemPrompt = agent?.systemPrompt || "You are a helpful AI assistant."
 
     // Prepare messages for AI
-    const messages = [
+    const aiMessages = [
       { role: "system" as const, content: systemPrompt },
-      ...history.map((msg: any) => ({
+      ...messages.map((msg: any) => ({
         role: msg.role as "user" | "assistant",
         content: msg.content,
       })),
-      { role: "user" as const, content: message },
     ]
 
     // Check if AI is configured
@@ -44,7 +43,7 @@ export async function POST(request: Request) {
     }
 
     // Generate response
-    const response = await aiRouter.generateResponse(messages)
+    const response = await aiRouter.generateResponse(aiMessages)
 
     return NextResponse.json({
       success: true,
