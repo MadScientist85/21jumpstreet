@@ -19,10 +19,6 @@ const config: Config = {
       },
     },
     extend: {
-      fontFamily: {
-        sans: ["var(--font-inter)"],
-        bebas: ["var(--font-bebas)"],
-      },
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
@@ -57,10 +53,11 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // LEGACORE brand colors
         legacore: {
-          onyx: "hsl(var(--legacore-onyx))",
-          steel: "hsl(var(--legacore-steel))",
-          gold: "hsl(var(--legacore-gold))",
+          dark: "#0D0D0D",
+          steel: "#00BFFF",
+          gold: "#D4AF37",
         },
       },
       borderRadius: {
@@ -77,7 +74,7 @@ const config: Config = {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
-        "pulse-steel": {
+        pulse: {
           "0%, 100%": { opacity: "1" },
           "50%": { opacity: "0.5" },
         },
@@ -85,7 +82,11 @@ const config: Config = {
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
-        "pulse-steel": "pulse-steel 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        pulse: "pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+      },
+      fontFamily: {
+        sans: ["Inter", "sans-serif"],
+        heading: ["Bebas Neue", "cursive"],
       },
     },
   },

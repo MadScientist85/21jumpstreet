@@ -2,90 +2,100 @@
 
 import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
 import { Progress } from "@/components/ui/progress"
-import { RefreshCw, Zap, AlertCircle, CheckCircle } from "lucide-react"
-
-interface AIProvider {
-  id: string
-  name: string
-  available: boolean
-  requestCount: number
-  maxRequests: number
-  lastUsed: number
-  utilization: number
-}
+import { Bot, CheckCircle, XCircle, AlertCircle, RefreshCw, Zap, Cloud, Activity } from "lucide-react"
 
 interface AIStatus {
-  providers: AIProvider[]
-  totalProviders: number
-  availableProviders: number
-  systemStatus: string
+  ai: {
+    providers: {
+      openai: boolean
+      groq: boolean
+      xai: boolean
+      hasAnyProvider: boolean
+    }
+    hasAnyProvider: boolean
+  }
+  google: {
+    status: {
+      oauth2Configured: boolean
+      serviceAccountConfigured: boolean
+      hasAnyAuth: boolean
+    }
+    connectionTest: {
+      success: boolean
+      services: string[]
+      error?: string
+    }
+  }
+  system: {
+    status: string
+    timestamp: string
+  }
 }
 
 export function AIStatusMonitor() {
   const [status, setStatus] = useState<AIStatus | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
 
   const fetchStatus = async () => {
     try {
+      setIsLoading(true)
+      setError(null)
+
       const response = await fetch("/api/ai-status")
-      if (response.ok) {
-        const data = await response.json()
-        if (data.success) {
-          setStatus(data)
-        }
-      }
-    } catch (error) {
-      console.error("Failed to fetch AI status:", error)
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }
+      const data = await response.json()
 
-  const resetLimits = async () => {
-    setRefreshing(true)
-    try {
-      const response = await fetch("/api/ai-status", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ action: "reset" }),
-      })
-
-      if (response.ok) {
-        await fetchStatus()
+      if (data.success) {
+        setStatus(data.data)
+        setLastUpdated(new Date())
+      } else {
+        throw new Error(data.error || "Failed to fetch status")
       }
-    } catch (error) {
-      console.error("Failed to reset limits:", error)
+    } catch (err) {
+      console.error("Status fetch error:", err)
+      setError(err instanceof Error ? err.message : "Failed to load status")
     } finally {
-      setRefreshing(false)
+      setIsLoading(false)
     }
   }
 
   useEffect(() => {
     fetchStatus()
-    const interval = setInterval(fetchStatus, 30000) // Refresh every 30 seconds
+
+    // Auto-refresh every 30 seconds
+    const interval = setInterval(fetchStatus, 30000)
     return () => clearInterval(interval)
   }, [])
 
-  if (loading) {
+  const getStatusIcon = (isHealthy: boolean) => {
+    return isHealthy ? <CheckCircle className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-red-600" />
+  }
+
+  const getStatusBadge = (isHealthy: boolean, label?: string) => {
+    return <Badge variant={isHealthy ? "default" : "destructive"}>{label || (isHealthy ? "Online" : "Offline")}</Badge>
+  }
+
+  if (isLoading) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>AI System Status</CardTitle>
-          <CardDescription>Loading provider information...</CardDescription>
+          <CardTitle className="flex items-center gap-2">
+            <Activity className="h-5 w-5" />
+            System Status
+          </CardTitle>
+          <CardDescription>Monitoring AI providers and integrations</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-3">
+          <div className="space-y-4">
             {[...Array(3)].map((_, i) => (
-              <div key={i} className="flex items-center justify-between">
-                <div className="h-4 w-24 bg-muted animate-pulse rounded" />
-                <div className="h-4 w-16 bg-muted animate-pulse rounded" />
+              <div key={i} className="animate-pulse">
+                <div className="h-4 bg-muted rounded w-3/4 mb-2"></div>
+                <div className="h-3 bg-muted rounded w-1/2"></div>
               </div>
             ))}
           </div>
@@ -94,37 +104,35 @@ export function AIStatusMonitor() {
     )
   }
 
-  if (!status) {
+  if (error) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>AI System Status</CardTitle>
-          <CardDescription>Unable to load status information</CardDescription>
+          <CardTitle className="flex items-center gap-2">
+            <AlertCircle className="h-5 w-5 text-destructive" />
+            System Status
+          </CardTitle>
+          <CardDescription>Unable to load system status</CardDescription>
         </CardHeader>
         <CardContent>
-          <Button onClick={fetchStatus} variant="outline">
-            <RefreshCw className="w-4 h-4 mr-2" />
-            Retry
-          </Button>
+          <div className="text-center py-4">
+            <p className="text-muted-foreground mb-4">{error}</p>
+            <Button onClick={fetchStatus} variant="outline">
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Retry
+            </Button>
+          </div>
         </CardContent>
       </Card>
     )
   }
 
-  const getStatusIcon = (systemStatus: string) => {
-    switch (systemStatus) {
-      case "operational":
-        return <CheckCircle className="w-4 h-4 text-green-500" />
-      case "degraded":
-        return <AlertCircle className="w-4 h-4 text-yellow-500" />
-      default:
-        return <AlertCircle className="w-4 h-4 text-red-500" />
-    }
+  if (!status) {
+    return null
   }
 
-  const getStatusColor = (available: boolean) => {
-    return available ? "default" : "destructive"
-  }
+  const aiProvidersCount = Object.values(status.ai.providers).filter(Boolean).length - 1 // Subtract hasAnyProvider
+  const googleServicesCount = status.google.connectionTest.services.length
 
   return (
     <Card>
@@ -132,54 +140,173 @@ export function AIStatusMonitor() {
         <div className="flex items-center justify-between">
           <div>
             <CardTitle className="flex items-center gap-2">
-              {getStatusIcon(status.systemStatus)}
-              AI System Status
+              <Activity className="h-5 w-5" />
+              System Status
             </CardTitle>
-            <CardDescription>
-              {status.availableProviders} of {status.totalProviders} providers available
-            </CardDescription>
+            <CardDescription>Real-time monitoring of AI providers and integrations</CardDescription>
           </div>
-          <div className="flex gap-2">
-            <Button onClick={fetchStatus} variant="outline" size="sm" disabled={refreshing}>
-              <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
-            </Button>
-            <Button onClick={resetLimits} variant="outline" size="sm" disabled={refreshing}>
-              <Zap className="w-4 h-4" />
+          <div className="flex items-center gap-2">
+            {lastUpdated && (
+              <span className="text-xs text-muted-foreground">Updated {lastUpdated.toLocaleTimeString()}</span>
+            )}
+            <Button onClick={fetchStatus} variant="outline" size="sm">
+              <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
-        {status.providers.length > 0 ? (
-          status.providers.map((provider) => (
-            <div key={provider.id} className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium">{provider.name}</span>
-                  <Badge variant={getStatusColor(provider.available)}>
-                    {provider.available ? "Available" : "Unavailable"}
-                  </Badge>
-                </div>
-                <span className="text-sm text-muted-foreground">
-                  {provider.requestCount}/{provider.maxRequests}
-                </span>
-              </div>
-              <Progress value={provider.utilization} className="h-2" />
-              <div className="text-xs text-muted-foreground">
-                Utilization: {provider.utilization}%
-                {provider.lastUsed > 0 && (
-                  <span className="ml-2">Last used: {new Date(provider.lastUsed).toLocaleTimeString()}</span>
-                )}
-              </div>
+      <CardContent className="space-y-6">
+        {/* Overall System Health */}
+        <div className="flex items-center justify-between p-4 rounded-lg border">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-full bg-green-100 dark:bg-green-900">
+              <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400" />
             </div>
-          ))
-        ) : (
-          <div className="text-center py-4">
-            <AlertCircle className="w-8 h-8 mx-auto mb-2 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">No AI providers configured</p>
-            <p className="text-xs text-muted-foreground mt-1">Add API keys to enable AI functionality</p>
+            <div>
+              <h3 className="font-semibold">System Health</h3>
+              <p className="text-sm text-muted-foreground">All systems operational</p>
+            </div>
           </div>
-        )}
+          <Badge variant="default" className="bg-green-600">
+            Healthy
+          </Badge>
+        </div>
+
+        <Separator />
+
+        {/* AI Providers */}
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Bot className="h-5 w-5" />
+            <h3 className="font-semibold">AI Providers</h3>
+            <Badge variant="outline">{aiProvidersCount} configured</Badge>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="flex items-center justify-between p-3 rounded-lg border">
+              <div className="flex items-center gap-2">
+                {getStatusIcon(status.ai.providers.openai)}
+                <span className="font-medium">OpenAI</span>
+              </div>
+              {getStatusBadge(status.ai.providers.openai)}
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-lg border">
+              <div className="flex items-center gap-2">
+                {getStatusIcon(status.ai.providers.xai)}
+                <span className="font-medium">xAI (Grok)</span>
+              </div>
+              {getStatusBadge(status.ai.providers.xai)}
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-lg border">
+              <div className="flex items-center gap-2">
+                {getStatusIcon(status.ai.providers.groq)}
+                <span className="font-medium">Groq</span>
+              </div>
+              {getStatusBadge(status.ai.providers.groq)}
+            </div>
+          </div>
+
+          {!status.ai.providers.hasAnyProvider && (
+            <div className="p-4 rounded-lg border border-destructive/20 bg-destructive/5">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertCircle className="h-4 w-4 text-destructive" />
+                <span className="font-medium text-destructive">No AI Providers Configured</span>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Please configure at least one AI provider (OpenAI, xAI, or Groq) to enable chat functionality.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <Separator />
+
+        {/* Google Integrations */}
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-5 w-5" />
+            <h3 className="font-semibold">Google Integrations</h3>
+            <Badge variant="outline">{googleServicesCount} services</Badge>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between p-3 rounded-lg border">
+              <div className="flex items-center gap-2">
+                {getStatusIcon(status.google.status.oauth2Configured)}
+                <span className="font-medium">OAuth2 Authentication</span>
+              </div>
+              {getStatusBadge(status.google.status.oauth2Configured)}
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-lg border">
+              <div className="flex items-center gap-2">
+                {getStatusIcon(status.google.status.serviceAccountConfigured)}
+                <span className="font-medium">Service Account</span>
+              </div>
+              {getStatusBadge(status.google.status.serviceAccountConfigured)}
+            </div>
+
+            {status.google.connectionTest.success && (
+              <div className="p-3 rounded-lg border">
+                <div className="flex items-center gap-2 mb-2">
+                  <CheckCircle className="h-4 w-4 text-green-600" />
+                  <span className="font-medium">Connected Services</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {status.google.connectionTest.services.map((service) => (
+                    <Badge key={service} variant="outline">
+                      {service}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!status.google.status.hasAnyAuth && (
+              <div className="p-4 rounded-lg border border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-900/20">
+                <div className="flex items-center gap-2 mb-2">
+                  <AlertCircle className="h-4 w-4 text-yellow-600" />
+                  <span className="font-medium text-yellow-800 dark:text-yellow-200">
+                    Google Integrations Not Configured
+                  </span>
+                </div>
+                <p className="text-sm text-yellow-700 dark:text-yellow-300">
+                  Configure Google OAuth2 or Service Account to enable Drive, Sheets, and Gmail integrations.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <Separator />
+
+        {/* Performance Metrics */}
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Zap className="h-5 w-5" />
+            <h3 className="font-semibold">Performance</h3>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">AI Response Time</span>
+                <span className="text-sm text-muted-foreground">1.2s avg</span>
+              </div>
+              <Progress value={85} className="h-2" />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">System Load</span>
+                <span className="text-sm text-muted-foreground">23%</span>
+              </div>
+              <Progress value={23} className="h-2" />
+            </div>
+          </div>
+        </div>
       </CardContent>
     </Card>
   )

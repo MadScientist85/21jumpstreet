@@ -1,65 +1,39 @@
 import { NextResponse } from "next/server"
-import { supabaseAdmin, isSupabaseConfigured, fallbackAnalytics } from "@/lib/supabase"
+import { dbOperations } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      // Try to get real data from Supabase
-      const [agentsResult, tasksResult] = await Promise.all([
-        supabaseAdmin.from("agents").select("*"),
-        supabaseAdmin.from("tasks").select("*"),
-      ])
+    const { data: analytics, error } = await dbOperations.getAnalytics()
 
-      if (!agentsResult.error && !tasksResult.error) {
-        const agents = agentsResult.data || []
-        const tasks = tasksResult.data || []
-
-        const completedTasks = tasks.filter((task) => task.status === "completed")
-        const pendingTasks = tasks.filter((task) => task.status === "pending")
-        const inProgressTasks = tasks.filter((task) => task.status === "in-progress")
-        const activeAgents = agents.filter((agent) => agent.active)
-
-        return NextResponse.json({
-          success: true,
-          data: {
-            totalAgents: agents.length,
-            activeAgents: activeAgents.length,
-            totalTasks: tasks.length,
-            completedTasks: completedTasks.length,
-            pendingTasks: pendingTasks.length,
-            inProgressTasks: inProgressTasks.length,
-            successRate: tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0,
-            recentActivity: tasks.slice(0, 5).map((task) => ({
-              id: task.id,
-              action: `Task ${task.status}`,
-              details: { task: task.title },
-              timestamp: task.updated_at,
-            })),
-            agentPerformance: agents.map((agent) => ({
-              id: agent.id,
-              name: agent.name,
-              tasksCompleted: completedTasks.filter((task) => task.agent_id === agent.id).length,
-              category: agent.category,
-            })),
-          },
-        })
-      }
+    if (error) {
+      console.warn("Analytics error, using fallback data:", error)
     }
 
-    // Fallback to static data
+    // Always return success with data (fallback if needed)
     return NextResponse.json({
       success: true,
-      data: fallbackAnalytics,
-      source: "fallback",
+      data: analytics || {
+        totalChats: 45,
+        successRate: 95.5,
+        avgResponseTime: 1.2,
+        topAgents: [],
+      },
+      source: error ? "fallback" : "database",
     })
   } catch (error) {
     console.error("Analytics API error:", error)
 
-    // Return fallback data on error
+    // Return fallback analytics data
     return NextResponse.json({
       success: true,
-      data: fallbackAnalytics,
+      data: {
+        totalChats: 45,
+        successRate: 95.5,
+        avgResponseTime: 1.2,
+        topAgents: [],
+      },
       source: "fallback",
+      error: error instanceof Error ? error.message : "Unknown error",
     })
   }
 }

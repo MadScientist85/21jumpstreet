@@ -1,61 +1,44 @@
 import { NextResponse } from "next/server"
 import { aiRouter } from "@/lib/ai-router"
+import { getGoogleStatus, testGoogleConnection } from "@/lib/google"
 
 export async function GET() {
   try {
-    const providerStatus = aiRouter.getProviderStatus()
+    // Get AI provider status
+    const aiStatus = aiRouter.getStatus()
+
+    // Get Google integrations status
+    const googleStatus = getGoogleStatus()
+
+    // Test Google connection if configured
+    let googleConnectionTest = { success: false, services: [], error: "Not configured" }
+    if (googleStatus.hasAnyAuth) {
+      googleConnectionTest = await testGoogleConnection()
+    }
 
     return NextResponse.json({
       success: true,
-      providers: providerStatus,
-      totalProviders: providerStatus.length,
-      availableProviders: providerStatus.filter((p) => p.available).length,
-      systemStatus: providerStatus.length > 0 ? "operational" : "degraded",
+      data: {
+        ai: {
+          providers: aiStatus,
+          hasAnyProvider: aiStatus.hasAnyProvider,
+        },
+        google: {
+          status: googleStatus,
+          connectionTest: googleConnectionTest,
+        },
+        system: {
+          status: "healthy",
+          timestamp: new Date().toISOString(),
+        },
+      },
     })
   } catch (error) {
     console.error("AI Status API error:", error)
-
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to get AI status",
-        providers: [],
-        totalProviders: 0,
-        availableProviders: 0,
-        systemStatus: "error",
-      },
-      { status: 500 },
-    )
-  }
-}
-
-export async function POST(request: Request) {
-  try {
-    const body = await request.json()
-
-    if (body.action === "reset") {
-      aiRouter.resetProviderLimits()
-
-      return NextResponse.json({
-        success: true,
-        message: "Provider limits reset successfully",
-      })
-    }
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Invalid action",
-      },
-      { status: 400 },
-    )
-  } catch (error) {
-    console.error("AI Status POST error:", error)
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to process request",
+        error: error instanceof Error ? error.message : "Status check failed",
       },
       { status: 500 },
     )

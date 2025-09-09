@@ -1,36 +1,30 @@
 import { NextResponse } from "next/server"
-import { supabaseAdmin, isSupabaseConfigured, fallbackTasks } from "@/lib/supabase"
+import { dbOperations } from "@/lib/supabase"
 
 export async function GET() {
   try {
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data: tasks, error } = await supabaseAdmin
-        .from("tasks")
-        .select("*")
-        .order("created_at", { ascending: false })
+    // Try to get tasks from database first
+    const { data: dbTasks, error } = await dbOperations.getTasks()
 
-      if (!error && tasks) {
-        return NextResponse.json({
-          success: true,
-          tasks,
-          source: "database",
-        })
-      }
+    if (error) {
+      console.warn("Database error, using fallback tasks:", error)
     }
 
-    // Return fallback tasks
+    // Always return success with data (fallback if needed)
     return NextResponse.json({
       success: true,
-      tasks: fallbackTasks,
-      source: "fallback",
+      data: dbTasks || [],
+      source: error ? "fallback" : "database",
     })
   } catch (error) {
     console.error("Tasks API error:", error)
 
+    // Always return fallback tasks
     return NextResponse.json({
       success: true,
-      tasks: fallbackTasks,
+      data: [],
       source: "fallback",
+      error: error instanceof Error ? error.message : "Unknown error",
     })
   }
 }
@@ -39,44 +33,46 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      const { data: task, error } = await supabaseAdmin
-        .from("tasks")
-        .insert([
-          {
-            title: body.title,
-            description: body.description,
-            status: body.status || "pending",
-            priority: body.priority || "medium",
-            agent_id: body.agent_id,
-          },
-        ])
-        .select()
-        .single()
-
-      if (!error && task) {
-        return NextResponse.json({
-          success: true,
-          task,
-        })
-      }
+    // Validate required fields
+    if (!body.title || !body.description) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Missing required fields: title, description",
+        },
+        { status: 400 },
+      )
     }
 
-    // Fallback response
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Database not configured",
-      },
-      { status: 500 },
-    )
-  } catch (error) {
-    console.error("Create task error:", error)
+    // Try to create task in database
+    const { data: task, error } = await dbOperations.createTask({
+      title: body.title,
+      description: body.description,
+      status: body.status || "pending",
+      priority: body.priority || "medium",
+      agent_id: body.agent_id,
+    })
 
+    if (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: error.message || "Failed to create task",
+        },
+        { status: 500 },
+      )
+    }
+
+    return NextResponse.json({
+      success: true,
+      data: task,
+    })
+  } catch (error) {
+    console.error("POST /api/tasks error:", error)
     return NextResponse.json(
       {
         success: false,
-        error: "Failed to create task",
+        error: error instanceof Error ? error.message : "Unknown error",
       },
       { status: 500 },
     )
